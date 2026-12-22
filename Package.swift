@@ -2,12 +2,12 @@
 import PackageDescription
 
 let package = Package(
-    name: "Hushpiece",
+    name: "Talkin",
     platforms: [.macOS("26.0")],
     targets: [
         .executableTarget(
-            name: "hushpiece",
-            path: "Sources/Hushpiece",
+            name: "talkin",
+            path: "Sources/Talkin",
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: [
                 .linkedFramework("Speech"),

@@ -2,30 +2,31 @@ import AppKit
 import AVFoundation
 import Foundation
 
-let version = "1.1.0"
+let version = "0.1.0"
 
 let usageZh = """
-耳语同传 Hushpiece \(version) — 本机双向会议同传，识别、翻译、发音都在这台 Mac 上完成
+Talkin \(version) — 本机双向会议同传，识别、翻译、发音都在这台 Mac 上完成
 
 用法:
-  hushpiece app                 打开菜单栏 App（和双击“耳语同传.app”一样）
-  hushpiece start [选项]        开始同传（App 在运行时交给它；否则后台启动），命令立即返回
-  hushpiece run [选项]          前台运行一次同传，结束即退出（Ctrl-C 结束）
-  hushpiece stop                结束同传，保存记录
-  hushpiece status              查看运行状态
-  hushpiece say "文本"          让对方听到这句话（不是对方语言的会先翻译）
+  talkin app                 打开菜单栏 App（和双击“Talkin.app”一样）
+  talkin start [选项]        开始同传（App 在运行时交给它；否则后台启动），命令立即返回
+  talkin run [选项]          前台运行一次同传，结束即退出（Ctrl-C 结束）
+  talkin stop                结束同传，保存记录
+  talkin status              查看运行状态
+  talkin say "文本"          让对方听到这句话（不是对方语言的会先翻译）
 
-  hushpiece setup               打开使用引导（选语言、下载模型、授权）
-  hushpiece doctor              检查模型 / 权限 / 虚拟麦克风
-  hushpiece devices             列出音频设备
-  hushpiece langs               列出支持的语言
+  talkin setup               打开使用引导（选语言、下载模型、授权）
+  talkin doctor              检查模型 / 权限 / 虚拟麦克风
+  talkin devices             列出音频设备
+  talkin langs               列出支持的语言
+  talkin switch ja-JP zh-CN  切换当前同传语言（对方、我）
 
-  hushpiece translate "文本" [--from zh] [--to en]
-  hushpiece transcribe <音频文件> [--lang en-GB] [--translate] [--to zh] [--realtime]
-  hushpiece tts "文本" [--lang en-GB] [--output 设备名|default] [--voice Daniel] [--save out.caf]
-  hushpiece sessions | transcript [会话ID] [--last N] | export [会话ID]
+  talkin translate "文本" [--from zh] [--to en]
+  talkin transcribe <音频文件> [--lang en-GB] [--translate] [--to zh] [--realtime]
+  talkin tts "文本" [--lang en-GB] [--output 设备名|default] [--voice Daniel] [--save out.caf]
+  talkin sessions | transcript [会话ID] [--last N] | export [会话ID]
 
-  hushpiece mcp [--allow-write] MCP 服务器（stdio）
+  talkin mcp [--allow-write] MCP 服务器（stdio）
 
 同传选项（不写就用 App 设置里的值）:
   --remote-lang en-GB   对方语言       --my-lang zh-CN 我的语言
@@ -34,6 +35,7 @@ let usageZh = """
   --output 名称         对方听到的虚拟麦克风（默认：自动）
   --voice 名称          译文语音   --rate 1.0
   --no-passthrough      不把我的原声送进通话，只送译文语音
+  --no-output           不打开音频输出设备，只显示字幕
   --echo-guard auto|on|off   回声保护（默认 auto：外放开、耳机关）；--no-gate 等于 off
   --always-speak        会议软件没在用虚拟麦克风时也播报译文
   --subtitles-only      只看字幕，不翻译我的话
@@ -41,27 +43,28 @@ let usageZh = """
 """
 
 let usageEn = """
-Hushpiece \(version) — two-way meeting interpreter that runs entirely on this Mac
+Talkin \(version) — two-way meeting interpreter that runs entirely on this Mac
 
 Usage:
-  hushpiece app                 open the menu bar app (same as double-clicking it)
-  hushpiece start [options]     start interpreting (handed to the app if it's running), returns at once
-  hushpiece run [options]       interpret in the foreground, exit when it ends (Ctrl-C to end)
-  hushpiece stop                end interpreting and save the transcript
-  hushpiece status              show what is running
-  hushpiece say "text"          say this to the other side (translated first unless already in their language)
+  talkin app                 open the menu bar app (same as double-clicking it)
+  talkin start [options]     start interpreting (handed to the app if it's running), returns at once
+  talkin run [options]       interpret in the foreground, exit when it ends (Ctrl-C to end)
+  talkin stop                end interpreting and save the transcript
+  talkin status              show what is running
+  talkin say "text"          say this to the other side (translated first unless already in their language)
 
-  hushpiece setup               open the setup guide (languages, models, permissions)
-  hushpiece doctor              check models / permissions / virtual microphone
-  hushpiece devices             list audio devices
-  hushpiece langs               list supported languages
+  talkin setup               open the setup guide (languages, models, permissions)
+  talkin doctor              check models / permissions / virtual microphone
+  talkin devices             list audio devices
+  talkin langs               list supported languages
+  talkin switch ja-JP zh-CN  change live languages (theirs, mine)
 
-  hushpiece translate "text" [--from zh] [--to en]
-  hushpiece transcribe <audio file> [--lang en-GB] [--translate] [--to zh] [--realtime]
-  hushpiece tts "text" [--lang en-GB] [--output device|default] [--voice Daniel] [--save out.caf]
-  hushpiece sessions | transcript [id] [--last N] | export [id]
+  talkin translate "text" [--from zh] [--to en]
+  talkin transcribe <audio file> [--lang en-GB] [--translate] [--to zh] [--realtime]
+  talkin tts "text" [--lang en-GB] [--output device|default] [--voice Daniel] [--save out.caf]
+  talkin sessions | transcript [id] [--last N] | export [id]
 
-  hushpiece mcp [--allow-write] MCP server (stdio)
+  talkin mcp [--allow-write] MCP server (stdio)
 
 Interpreting options (default: the app's settings):
   --remote-lang en-GB   their language      --my-lang zh-CN   my language
@@ -70,6 +73,7 @@ Interpreting options (default: the app's settings):
   --output name         virtual microphone the other side hears (default: automatic)
   --voice name          translation voice   --rate 1.0
   --no-passthrough      don't send my own voice, only the spoken translation
+  --no-output           do not open an audio output device
   --echo-guard auto|on|off   pause my recognition while they talk (auto: on with speakers); --no-gate = off
   --always-speak        speak translations even when no meeting app uses the virtual microphone
   --subtitles-only      subtitles only, don't translate me
@@ -79,13 +83,13 @@ Interpreting options (default: the app's settings):
 var usage: String { L(usageZh, usageEn) }
 
 @main
-struct HushpieceMain {
+struct TalkinMain {
     static func main() async {
         var argv = Array(CommandLine.arguments.dropFirst()).filter { !$0.hasPrefix("-psn_") }
         // Launched from Finder / Login Items / `open`: the menu bar app.
         if argv.isEmpty {
             if Bundle.main.bundleURL.pathExtension == "app" {
-                await runAppMode(start: nil, quitWhenSessionEnds: false, showOnboarding: !Prefs.shared.onboarded)
+                runAppMode(start: nil, quitWhenSessionEnds: false, showOnboarding: !Prefs.shared.onboarded)
             }
             print(usage); return
         }
@@ -94,13 +98,13 @@ struct HushpieceMain {
 
         switch cmd {
         case "app":
-            await runAppMode(start: nil, quitWhenSessionEnds: false, showOnboarding: a.bool("onboarding") || !Prefs.shared.onboarded)
+            runAppMode(start: nil, quitWhenSessionEnds: false, showOnboarding: a.bool("onboarding") || !Prefs.shared.onboarded)
 
         case "run":
             if let pid = AppInstance.runningPID() {
-                print(L("耳语同传 App 正在运行 (pid \(pid))，请用 hushpiece start", "The Hushpiece app is running (pid \(pid)); use hushpiece start")); exit(1)
+                print(L("Talkin App 正在运行 (pid \(pid))，请用 talkin start", "The Talkin app is running (pid \(pid)); use talkin start")); exit(1)
             }
-            await runAppMode(start: RunConfig(a), quitWhenSessionEnds: true, showOnboarding: false)
+            runAppMode(start: RunConfig(a), quitWhenSessionEnds: true, showOnboarding: false)
 
         case "start":
             if let s = Status.read(), s.isAlive { print(L("已在运行 (pid \(s.pid))", "Already running (pid \(s.pid))")); exit(0) }
@@ -108,7 +112,7 @@ struct HushpieceMain {
                 try? Control.post(ControlRequest(cmd: "start", args: argv))
             } else {
                 // Detached child of the current shell: inherits the terminal's mic / screen-recording permission.
-                // argv[0] is just "hushpiece" when launched via $PATH, so ask the loader for our real path.
+                // argv[0] is just "talkin" when launched via $PATH, so ask the loader for our real path.
                 let p = Process()
                 p.executableURL = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath()
                 p.arguments = ["run"] + argv
@@ -145,7 +149,7 @@ struct HushpieceMain {
             let md = Paths.sessions.appendingPathComponent(s.session + ".md")
             print(FileManager.default.fileExists(atPath: md.path) ? L("已结束。记录：", "Ended. Transcript: ") + md.path
                   : L("已结束。记录（原始）：", "Ended. Raw transcript: ") + Paths.sessions.appendingPathComponent(s.session + ".jsonl").path
-                    + L("，可用 hushpiece export \(s.session) 导出", " (hushpiece export \(s.session) to export)"))
+                    + L("，可用 talkin export \(s.session) 导出", " (talkin export \(s.session) to export)"))
 
         case "status":
             guard let s = Status.read(), s.isAlive else { print("not running"); exit(1) }
@@ -153,14 +157,14 @@ struct HushpieceMain {
 
         case "say":
             let text = a.positional.joined(separator: " ")
-            guard !text.isEmpty else { print(L("用法：hushpiece say \"文本\"", "Usage: hushpiece say \"text\"")); exit(2) }
+            guard !text.isEmpty else { print(L("用法：talkin say \"文本\"", "Usage: talkin say \"text\"")); exit(2) }
             guard let s = Status.read(), s.isAlive else { print(L("同传没有在运行", "Not interpreting")); exit(1) }
             try? Inbox.post(SayRequest(text: text, translate: !a.bool("raw")))
             print(L("已排队", "Queued"))
 
         case "setup":
-            if AppInstance.runningPID() != nil { try? Control.post(ControlRequest(cmd: "onboarding")); print(L("已在耳语同传中打开使用引导", "Opened the setup guide in Hushpiece")); exit(0) }
-            await runAppMode(start: nil, quitWhenSessionEnds: false, showOnboarding: true)
+            if AppInstance.runningPID() != nil { try? Control.post(ControlRequest(cmd: "onboarding")); print(L("已在Talkin中打开使用引导", "Opened the setup guide in Talkin")); exit(0) }
+            runAppMode(start: nil, quitWhenSessionEnds: false, showOnboarding: true)
 
         case "prefs":   // diagnostics: which defaults domain this process reads
             print("bundle:", Bundle.main.bundleIdentifier ?? "nil", Bundle.main.bundlePath)
@@ -168,6 +172,16 @@ struct HushpieceMain {
 
         case "langs":
             for l in Lang.all { print("\(l.id)\t\(l.name)") }
+
+        case "switch":
+            guard argv.count == 2, argv.allSatisfy({ Lang.all.map(\.id).contains($0) }),
+                  translationLang(argv[0]) != translationLang(argv[1]) else {
+                print("talkin switch <remote-lang> <my-lang>"); exit(2)
+            }
+            guard Status.read()?.isAlive == true else { print("not running"); exit(1) }
+            do { try Control.post(ControlRequest(cmd: "languages", args: argv)) }
+            catch { print(error.localizedDescription); exit(1) }
+            print(L("已请求切换", "Switch requested"))
 
         case "doctor":
             let c = await Doctor.checks(remote: a.string("remote-lang") ?? Prefs.shared.remoteLang, mine: a.string("my-lang") ?? Prefs.shared.myLang)
@@ -190,10 +204,10 @@ struct HushpieceMain {
                 let t0 = Date()
                 print(try await tr.translate(text))
                 if a.bool("timing") { print(String(format: "(%.0f ms)", Date().timeIntervalSince(t0) * 1000)) }
-            } catch { print(L("翻译失败：", "Translation failed: ") + "\(error)" + L("。先运行 hushpiece setup", ". Run hushpiece setup first")); exit(1) }
+            } catch { print(L("翻译失败：", "Translation failed: ") + "\(error)" + L("。先运行 talkin setup", ". Run talkin setup first")); exit(1) }
 
         case "transcribe":
-            guard let path = a.positional.first else { print(L("用法：hushpiece transcribe <文件>", "Usage: hushpiece transcribe <file>")); exit(2) }
+            guard let path = a.positional.first else { print(L("用法：talkin transcribe <文件>", "Usage: talkin transcribe <file>")); exit(2) }
             await transcribe(URL(fileURLWithPath: path), lang: a.string("lang") ?? "en-GB",
                              translate: a.bool("translate"), realtime: a.bool("realtime"),
                              target: a.string("to").map { $0 == "zh" ? "zh-Hans" : $0 })

@@ -9,9 +9,10 @@ struct RunConfig {
     var remoteApp: String?           // only capture this app's audio (e.g. "WeChat")
     var micName: String?
     var outputName: String?          // virtual mic device; default: our driver, else any loopback device
+    var noOutput = false
     var voiceName: String?
     var rate = 1.0
-    var passthrough = true           // also send my original voice to the call
+    var passthrough = false
     var echoGuard = "auto"           // ignore my mic while the other side talks: auto (unless headphones) | on | off
     var speakOnlyWhenListened = true // don't speak into the virtual mic unless a meeting app is reading it
     var overlay = true
@@ -28,7 +29,8 @@ struct RunConfig {
         remoteApp = a.string("app") ?? st.remoteApp
         micName = a.string("mic") ?? st.micName
         outputName = a.string("output") ?? st.outputName
-        voiceName = a.string("voice") ?? st.voiceName
+        noOutput = a.bool("no-output")
+        voiceName = a.string("voice") ?? st.voiceID(for: remoteLocale)
         rate = a.double("rate", st.rate)
         passthrough = a.bool("no-passthrough") ? false : st.passthrough
         echoGuard = a.bool("no-gate") ? "off" : (a.string("echo-guard") ?? st.echoGuard)
@@ -42,27 +44,50 @@ struct RunConfig {
     }
 }
 
-/// Wires: system audio → their-language ASR → translate → overlay;
-///        mic → my-language ASR → translate → TTS → virtual mic (→ the meeting app).
+private final class LanguagePair {
+    let remote: Lang
+    let mine: Lang
+    let remoteASR: StreamTranscriber
+    let myASR: StreamTranscriber
+    let toMine: Translator
+    let toMineFast: Translator
+    let toRemote: Translator
+    var voice: Voice
+
+    init(remote: String, mine: String, voiceName: String?, rate: Double) {
+        self.remote = Lang.of(remote)
+        self.mine = Lang.of(mine)
+        remoteASR = StreamTranscriber(locale: Locale(identifier: remote))
+        myASR = StreamTranscriber(locale: Locale(identifier: mine))
+        let source = translationLang(remote), target = translationLang(mine)
+        toMine = Translator(from: source, to: target)
+        toMineFast = Translator(from: source, to: target, highFidelity: false)
+        toRemote = Translator(from: target, to: source)
+        voice = Voice(language: remote, name: voiceName, rate: rate)
+    }
+
+    func discard() {
+        Task { await remoteASR.cancel() }
+        Task { await myASR.cancel() }
+    }
+}
+
 final class Engine {
     let cfg: RunConfig
     let model: OverlayModel
     let log = SessionLog()
-    let remoteL: Lang
-    let myL: Lang
-
-    private let remoteASR: StreamTranscriber
-    private let myASR: StreamTranscriber
-    private let toMine: Translator      // remote language → my language
-    private let toMineFast: Translator  // for live previews of unfinished sentences
-    private let toRemote: Translator    // my language → remote language
-    private let voice: Voice
+    private var pair: LanguagePair
+    private var current: LanguagePair { gateLock.withLock { pair } }
+    private var stopping = false
+    private var closed = false
+    private var speechTask: Task<Void, Never>?
     private let sys = SystemAudioCapture()
     private let mic = MicCapture()
     private var output: CallOutput?
     private var speakQueue: AsyncStream<String>.Continuation?
 
     private let gateLock = NSLock()
+    private var translateMic: Bool
     private var lastRemoteLoud = Date.distantPast
     private var lastMicLoud = Date.distantPast
     private var remotePending = false   // volatile text not yet finalized
@@ -91,83 +116,167 @@ final class Engine {
     init(_ cfg: RunConfig, model: OverlayModel) {
         self.cfg = cfg
         self.model = model
-        remoteL = Lang.of(cfg.remoteLocale)
-        myL = Lang.of(cfg.myLocale)
-        let remoteLang = translationLang(cfg.remoteLocale)
-        let myLang = translationLang(cfg.myLocale)
-        remoteASR = StreamTranscriber(locale: Locale(identifier: cfg.remoteLocale))
-        myASR = StreamTranscriber(locale: Locale(identifier: cfg.myLocale))
-        toMine = Translator(from: remoteLang, to: myLang)
-        toMineFast = Translator(from: remoteLang, to: myLang, highFidelity: false)
-        toRemote = Translator(from: myLang, to: remoteLang)
-        voice = Voice(language: cfg.remoteLocale, name: cfg.voiceName, rate: cfg.rate)
+        translateMic = cfg.translateMe
+        pair = LanguagePair(remote: cfg.remoteLocale, mine: cfg.myLocale, voiceName: cfg.voiceName, rate: cfg.rate)
         status = Status(pid: getpid(), session: log.id, started: Date(), updated: Date(),
                         remoteSource: "-", micDevice: "-", outputDevice: nil, translateMe: cfg.translateMe,
-                        remoteLines: 0, meLines: 0, lastRemote: nil, lastMe: nil, errors: [])
-        model.resetForSession(remote: remoteL, mine: myL, translateMe: cfg.translateMe)
+                        remoteLines: 0, meLines: 0, lastRemote: nil, lastMe: nil, errors: [],
+                        remoteLanguage: pair.remote.id, myLanguage: pair.mine.id)
+        model.resetForSession(remote: pair.remote, mine: pair.mine, translateMe: cfg.translateMe)
     }
 
-    func start() async {
-        model.onType = { [weak self] t in self?.typed(t) }
+    @MainActor private func connect(_ languages: LanguagePair) {
+        languages.remoteASR.onVolatile = { [weak self, weak languages] text in
+            Task { @MainActor in
+                guard let self, self.pair === languages, !self.stopping else { return }
+                self.remoteVolatile(text)
+            }
+        }
+        languages.remoteASR.onFinal = { [weak self, weak languages] text in
+            Task { @MainActor in
+                guard let self, self.pair === languages, !self.closed else { return }
+                self.remoteFinal(text)
+            }
+        }
+        languages.myASR.onVolatile = { [weak self, weak languages] text in
+            Task { @MainActor in
+                guard let self, self.pair === languages, !self.stopping else { return }
+                self.mePending = !text.isEmpty
+                self.meLiveText = text
+                self.model.meLive = text
+            }
+        }
+        languages.myASR.onFinal = { [weak self, weak languages] text in
+            Task { @MainActor in
+                guard let self, self.pair === languages, !self.closed else { return }
+                self.myFinal(text)
+            }
+        }
+    }
+
+    @MainActor func changeLanguages(remote: String, mine: String) async -> Bool {
+        guard !stopping, model.active, !model.switching else { return false }
+        model.switching = true
+        model.languageError = ""
+        defer {
+            if !stopping {
+                model.switching = false
+                writeStatus()
+            }
+        }
+        let source = translationLang(remote), target = translationLang(mine)
+        guard await Translator.isInstalled(from: source, to: target),
+              await Translator.isInstalled(from: target, to: source) else {
+            if !stopping { model.languageError = L("缺少翻译模型，请在使用引导中下载。已保留原语言。", "Download models in Setup Guide. Kept the current languages.") }
+            return false
+        }
+        guard !stopping else { return false }
+        let next = LanguagePair(remote: remote, mine: mine, voiceName: Prefs.shared.voiceID(for: remote), rate: Prefs.shared.rate)
+        connect(next)
+        do {
+            try await next.remoteASR.start()
+            try await next.myASR.start()
+        } catch {
+            next.discard()
+            if !stopping { model.languageError = L("切换失败，已保留原语言：", "Kept current languages: ") + error.localizedDescription }
+            return false
+        }
+        guard !stopping else { next.discard(); return false }
+        let previous = pair
+        stopSpeech()
+        gateLock.withLock {
+            pair = next
+            lastRemoteLoud = .distantPast
+            lastMicLoud = .distantPast
+        }
+        remotePending = false
+        mePending = false
+        remoteLiveText = ""
+        meLiveText = ""
+        previewBusy = false
+        lastPreview = .distantPast
+        model.setLanguages(remote: next.remote, mine: next.mine)
+        startSpeech()
+        previous.discard()
+        return true
+    }
+
+    @MainActor func changeVoice(identifier: String?, rate: Double) {
+        pair.voice = Voice(language: pair.remote.id, name: identifier, rate: rate)
+    }
+
+    @MainActor private func stopSpeech() {
+        speakQueue?.finish()
+        speechTask?.cancel()
+        output?.interrupt()
+        model.speaking = false
+    }
+
+    @MainActor private func startSpeech() {
+        let (stream, continuation) = AsyncStream.makeStream(of: String.self)
+        speakQueue = continuation
+        speechTask = Task { [weak self] in
+            for await text in stream {
+                guard !Task.isCancelled, let self, let output = self.output else { break }
+                guard !self.cfg.speakOnlyWhenListened || !self.currentListeners().isEmpty else {
+                    self.model.notHeard = true
+                    continue
+                }
+                let buffers = await self.pair.voice.render(text)
+                guard !Task.isCancelled else { break }
+                guard !self.cfg.speakOnlyWhenListened || !self.currentListeners().isEmpty else { continue }
+                self.model.speaking = true
+                await output.play(buffers)
+                guard !Task.isCancelled else { break }
+                self.model.speaking = false
+            }
+        }
+    }
+
+    @MainActor func start() async {
+        let remoteL = pair.remote, myL = pair.mine
+        model.onTranslateChanged = { [weak self] enabled in
+            guard let self else { return }
+            self.gateLock.withLock { self.translateMic = enabled }
+            if !enabled && !self.stopping {
+                self.stopSpeech()
+                self.startSpeech()
+            }
+        }
         update { $0.write() }
 
-        // Translation models must be installed (`hushpiece setup`).
+        // Translation models must be installed (`talkin setup`).
         let myLang = translationLang(cfg.myLocale)
         let remoteLang = translationLang(cfg.remoteLocale)
         let fwd = await Translator.isInstalled(from: remoteLang, to: myLang)
         let back = await Translator.isInstalled(from: myLang, to: remoteLang)
+        guard !stopping else { return }
         if !fwd || !back {
-            fail(L("\(remoteL.plain)⇄\(myL.plain) 翻译模型未安装：请在菜单栏 → 使用引导 里下载", "\(remoteL.plain)⇄\(myL.plain) translation models aren't installed: download them from the menu bar → Setup Guide"))
+            model.languageError = L("\(remoteL.plain)⇄\(myL.plain) 翻译模型未安装：请在菜单栏 → 使用引导 里下载", "\(remoteL.plain)⇄\(myL.plain) translation models aren't installed: download them from the menu bar → Setup Guide")
         }
 
         // Output (virtual mic). Without it we run subtitles-only and show the English for me to read aloud.
-        let outDev = cfg.outputName.flatMap { Devices.find($0, output: true) } ?? Devices.blackHole()
+        let outDev = cfg.noOutput ? nil : (cfg.outputName.flatMap { Devices.find($0, output: true) } ?? Devices.blackHole())
         if let outDev {
             do {
                 output = try CallOutput(device: outDev)
                 update { $0.outputDevice = outDev.name }
                 await MainActor.run { model.outputDevice = outDev.name }
             } catch { fail(L("无法打开输出设备 \(outDev.name)：", "Can't open output device \(outDev.name): ") + error.localizedDescription) }
-        } else {
-            fail(L("没有虚拟麦克风：只显示字幕，我的\(remoteL.plain)译文请自己念", "No virtual microphone: subtitles only; read your \(remoteL.plain) translation out yourself"))
         }
 
-        // Speech queue: one utterance at a time.
-        let (stream, cont) = AsyncStream.makeStream(of: String.self)
-        speakQueue = cont
-        Task.detached { [weak self] in
-            for await text in stream {
-                guard let self, let out = self.output else { continue }
-                // Speaking into a virtual mic nobody is reading only means the meeting won't hear
-                // it — and before the call starts, the room's chatter would be "spoken" for nothing.
-                if self.cfg.speakOnlyWhenListened && self.currentListeners().isEmpty {
-                    Log.info("not speaking (no app is using \(out.deviceName)): \(text)")
-                    await MainActor.run { self.model.notHeard = true }
-                    continue
-                }
-                let bufs = await self.voice.render(text)
-                await MainActor.run { self.model.speaking = true }
-                await out.play(bufs)
-                await MainActor.run { self.model.speaking = false }
-            }
-        }
-
-        // Recognizers.
-        remoteASR.onVolatile = { [weak self] t in self?.remoteVolatile(t) }
-        remoteASR.onFinal = { [weak self] t in self?.remoteFinal(t) }
-        myASR.onVolatile = { [weak self] t in
-            self?.gateLock.lock(); self?.mePending = !t.isEmpty; self?.meLiveText = t; self?.gateLock.unlock()
-            Task { @MainActor in self?.model.meLive = t }
-        }
-        myASR.onFinal = { [weak self] t in self?.myFinal(t) }
-                do { try await remoteASR.start() } catch { fail(L("\(remoteL.plain)识别启动失败：", "\(remoteL.plain) recognition failed to start: ") + error.localizedDescription) }
-        do { try await myASR.start() } catch { fail(L("\(myL.plain)识别启动失败：", "\(myL.plain) recognition failed to start: ") + error.localizedDescription) }
+        startSpeech()
+        connect(pair)
+        do { try await pair.remoteASR.start() } catch { fail(L("\(remoteL.plain)识别启动失败：", "\(remoteL.plain) recognition failed to start: ") + error.localizedDescription) }
+        guard !stopping else { pair.discard(); return }
+        do { try await pair.myASR.start() } catch { fail(L("\(myL.plain)识别启动失败：", "\(myL.plain) recognition failed to start: ") + error.localizedDescription) }
+        guard !stopping else { pair.discard(); return }
 
         // Their audio.
         sys.onBuffer = { [weak self] b in
             guard let self else { return }
             if rms(b) > 0.008 { self.gateLock.lock(); self.lastRemoteLoud = Date(); self.gateLock.unlock() }
-            self.remoteASR.feed(b)
+            self.current.remoteASR.feed(b)
         }
         sys.onConnected = { [weak self] ok in
             Task { @MainActor in
@@ -193,7 +302,7 @@ final class Engine {
         } catch {
             // No display = the screen is locked: ScreenCaptureKit has nothing to attach to until
             // the user unlocks. Anything else is almost always the missing permission.
-            if (error as NSError).code == 2, (error as NSError).domain == "hushpiece" {
+            if (error as NSError).code == 2, (error as NSError).domain == "talkin" {
                 fail(L("屏幕锁定时听不到对方的声音，解锁后自动恢复", "Can't hear the other side while the screen is locked; resumes after you unlock"))
             } else {
                 fail(L("无法采集系统声音（需要“屏幕与系统录音”权限）：", "Can't capture system audio (needs Screen & System Audio Recording permission): ") + error.localizedDescription)
@@ -201,17 +310,20 @@ final class Engine {
             sys.retryInBackground(appName: cfg.remoteApp)
         } }
 
+        guard !stopping else { await sys.stop(); return }
         // My audio.
         let micDev = Devices.microphone(named: cfg.micName)
         mic.onBuffer = { [weak self] b in
             guard let self else { return }
             if self.cfg.passthrough { self.output?.passMic(b) }
-            if rms(b) > 0.01 { self.gateLock.lock(); self.lastMicLoud = Date(); self.gateLock.unlock() }
-            self.gateLock.lock(); let remoteTalking = Date().timeIntervalSince(self.lastRemoteLoud) < 0.5; let gate = self.gateOn; self.gateLock.unlock()
-            if (gate && remoteTalking) || !self.model.translateMe || (self.output?.speaking ?? false) {
-                if let s = FileSource.silence(like: b) { self.myASR.feed(s) }
+            let muted = self.gateLock.withLock {
+                !self.translateMic || (self.gateOn && Date().timeIntervalSince(self.lastRemoteLoud) < 0.5)
+            }
+            if muted || (self.output?.speaking ?? false) {
+                if let s = FileSource.silence(like: b) { self.current.myASR.feed(s) }
             } else {
-                self.myASR.feed(b)
+                if rms(b) > 0.01 { self.gateLock.withLock { self.lastMicLoud = Date() } }
+                self.current.myASR.feed(b)
             }
         }
         if let f = cfg.micFile {
@@ -229,8 +341,8 @@ final class Engine {
             model.source = status.remoteSource == "all system audio" ? L("全部系统声音", "all system audio") : status.remoteSource.replacingOccurrences(of: "audio of ", with: "")
             model.mic = status.micDevice
             model.active = true
-            let t1 = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: true) { [weak self] _ in self?.tick() }
-            let t2 = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in self?.writeStatus() }
+            let t1 = Timer.scheduledTimer(timeInterval: 0.3, target: self, selector: #selector(tick), userInfo: nil, repeats: true)
+            let t2 = Timer.scheduledTimer(timeInterval: 1.0, target: self, selector: #selector(writeStatus), userInfo: nil, repeats: true)
             timers = [t1, t2]
         }
         Log.info("running: remote=\(status.remoteSource) mic=\(status.micDevice) out=\(status.outputDevice ?? "none") session=\(log.id)")
@@ -238,14 +350,19 @@ final class Engine {
 
     /// Every step is time-boxed: a system framework that never returns must not keep a
     /// meeting tool alive (and the transcript unsaved) after the user hits stop.
-    func shutdown() async {
+    @MainActor func shutdown() async {
+        stopping = true
+        model.onTranslateChanged = nil
+        stopSpeech()
+        model.switching = false
         timers.forEach { $0.invalidate() }
-        let sys = self.sys, mic = self.mic, remoteASR = self.remoteASR, myASR = self.myASR
+        let sys = self.sys, mic = self.mic, remoteASR = pair.remoteASR, myASR = pair.myASR
         await step("system audio", 2) { await sys.stop() }
-        mic.stop()
+        if cfg.micFile == nil { mic.stop() }
         await step("remote ASR", 2) { await remoteASR.finish() }
         await step("my ASR", 2) { await myASR.finish() }
         try? await Task.sleep(for: .milliseconds(500))   // let the last translations land
+        closed = true
         output?.stop()
         saveTranscript()
     }
@@ -281,82 +398,83 @@ final class Engine {
 
     /// Streams a file in real time, then keeps sending silence (like a quiet line) so the recognizer finalizes.
     private func playFile(_ path: String, after delay: Double, _ sink: @escaping (AVAudioPCMBuffer) -> Void) {
-        Thread.detachNewThread {
+        Thread.detachNewThread { [weak self] in
             Thread.sleep(forTimeInterval: delay)
             var last: AVAudioPCMBuffer?
             do {
                 try FileSource.stream(URL(fileURLWithPath: path), realtime: true) { b in sink(b); last = b }
             } catch { Log.info("file input failed: \(error)") }
             guard let l = last, let s = FileSource.silence(like: l) else { return }
-            while true { sink(s); Thread.sleep(forTimeInterval: Double(s.frameLength) / s.format.sampleRate) }
+            while self != nil { sink(s); Thread.sleep(forTimeInterval: Double(s.frameLength) / s.format.sampleRate) }
         }
     }
 
     // MARK: events
 
-    private func remoteVolatile(_ t: String) {
-        gateLock.lock(); remotePending = !t.isEmpty; remoteLiveText = t; gateLock.unlock()
-        Task { @MainActor in
-            self.model.remoteLive = t
-            if t.isEmpty { self.model.remoteLivePreview = "" }
-        }
+    @MainActor private func remoteVolatile(_ t: String) {
+        remotePending = !t.isEmpty
+        remoteLiveText = t
+        model.remoteLive = t
+        if t.isEmpty { model.remoteLivePreview = "" }
         guard t.count >= 12, !previewBusy, Date().timeIntervalSince(lastPreview) > 0.7 else { return }
         previewBusy = true
         lastPreview = Date()
-        Task {
-            let zh = try? await toMineFast.translate(t)
-            await MainActor.run {
-                if let zh, !self.model.remoteLive.isEmpty { self.model.remoteLivePreview = zh }
-            }
+        Task { [languages = pair] in
+            let zh = try? await languages.toMineFast.translate(t)
+            guard pair === languages, !stopping else { return }
+            if let zh, model.remoteLive.hasPrefix(t) { model.remoteLivePreview = zh }
             previewBusy = false
         }
     }
 
-    private func remoteFinal(_ raw: String) {
+    @MainActor private func remoteFinal(_ raw: String) {
         // The recognizer sometimes starts a sentence with the previous one's full stop (". Great.").
         var en = normalizeEnglish(raw).trimmingCharacters(in: .whitespaces)
         while let c = en.first, ".,;:，。、；：".contains(c) { en.removeFirst(); en = en.trimmingCharacters(in: .whitespaces) }
         guard !en.isEmpty else { return }
-        Task {
-            let zh = (try? await toMine.translate(en)) ?? L("（翻译失败）", "(translation failed)")
+        Task { [languages = pair] in
+            let zh = (try? await languages.toMine.translate(en)) ?? L("（翻译失败）", "(translation failed)")
+            guard pair === languages, !closed else { return }
             log.append(Entry(ts: Date(), dir: "remote", src: en, dst: zh))
             update { $0.remoteLines += 1; $0.lastRemote = zh }
-            await MainActor.run { self.model.add(Line(mine: false, original: en, translated: zh)) }
+            model.add(Line(mine: false, original: en, translated: zh))
         }
     }
 
-    private func myFinal(_ zh: String) {
-        Task { @MainActor in self.model.meLive = "" }
-        guard model.translateMe, zh.count >= 2 else { return }
-        Task {
-            guard let en = try? await toRemote.translate(zh), !en.isEmpty else { return }
+    @MainActor private func myFinal(_ zh: String) {
+        model.meLive = ""
+        guard model.translateMe, !zh.isEmpty else { return }
+        Task { [languages = pair] in
+            guard let en = try? await languages.toRemote.translate(zh), !en.isEmpty,
+                  pair === languages, !closed, model.translateMe else { return }
             log.append(Entry(ts: Date(), dir: "me", src: zh, dst: en))
             update { $0.meLines += 1; $0.lastMe = en }
-            await MainActor.run { self.model.add(Line(mine: true, original: zh, translated: en)) }
+            model.add(Line(mine: true, original: zh, translated: en))
             speakQueue?.yield(en)
         }
     }
 
-    /// Typed in the overlay, or posted via `hushpiece say` / MCP. Text already in the other
+    /// Typed in the overlay, or posted via `talkin say` / MCP. Text already in the other
     /// side's language is spoken as is; anything else is translated first.
-    func typed(_ text: String, translate: Bool = true) {
-        Task {
+    @MainActor func typed(_ text: String, translate: Bool = true) {
+        Task { [languages = pair] in
             var translated = text
             let detected = NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue ?? ""
-            let alreadyRemote = translationLang(detected) == translationLang(cfg.remoteLocale)
+            let alreadyRemote = translationLang(detected) == translationLang(languages.remote.id)
             if translate && !alreadyRemote {
-                guard let t = try? await toRemote.translate(text) else { return }
+                guard let t = try? await languages.toRemote.translate(text) else { return }
                 translated = t
             }
+            guard pair === languages, !stopping else { return }
             let en = translated
             log.append(Entry(ts: Date(), dir: "typed", src: text, dst: en))
             update { $0.meLines += 1; $0.lastMe = en }
-            await MainActor.run { self.model.add(Line(mine: true, original: text, translated: en)) }
+            model.add(Line(mine: true, original: text, translated: en))
             speakQueue?.yield(en)
         }
     }
 
-    private func tick() {
+    @objc @MainActor private func tick() {
         for r in Inbox.drain() { typed(r.text, translate: r.translate) }
         gateLock.lock()
         let now = Date()
@@ -366,8 +484,8 @@ final class Engine {
         if commitRemote { remotePending = false }
         if commitMe { mePending = false }
         gateLock.unlock()
-        if commitRemote { Task { await remoteASR.forceFinalize() } }
-        if commitMe { Task { await myASR.forceFinalize() } }
+        if commitRemote { Task { [recognizer = pair.remoteASR] in await recognizer.forceFinalize() } }
+        if commitMe { Task { [recognizer = pair.myASR] in await recognizer.forceFinalize() } }
         if model.remoteActive != active { model.remoteActive = active }
         ticks += 1
         if ticks % 3 == 0 { refreshEnvironment() }
@@ -395,9 +513,16 @@ final class Engine {
         return Devices.listeners(of: dev)
     }
 
-    private func writeStatus() {
+    @objc @MainActor private func writeStatus() {
         let on = model.translateMe
-        update { $0.updated = Date(); $0.translateMe = on; $0.write() }
+        update {
+            $0.updated = Date()
+            $0.translateMe = on
+            $0.remoteLanguage = pair.remote.id
+            $0.myLanguage = pair.mine.id
+            $0.languageError = model.languageError.isEmpty ? nil : model.languageError
+            $0.write()
+        }
     }
 
     private func fail(_ msg: String) {

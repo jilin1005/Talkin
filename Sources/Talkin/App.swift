@@ -3,7 +3,7 @@ import ServiceManagement
 import SwiftUI
 
 /// The long-lived menu bar app. Sessions (Engine instances) start and stop inside it; the
-/// subtitle panel and the model outlive them. `hushpiece run` uses the same controller with
+/// subtitle panel and the model outlive them. `talkin run` uses the same controller with
 /// `quitWhenSessionEnds` so CLI-started sessions still exit when they end.
 @MainActor final class AppController: NSObject, NSMenuDelegate, NSWindowDelegate {
     static var shared: AppController!
@@ -25,13 +25,16 @@ import SwiftUI
         self.quitWhenSessionEnds = quitWhenSessionEnds
         AppInstance.claim()
         panel = OverlayPanel(model: model)
+        syncLanguages()
+        model.onLanguages = { [weak self] remote, mine in self?.pickLanguages(remote: remote, mine: mine) }
+        model.onStart = { [weak self] in self?.startFromSettings() }
         model.onType = { [weak self] t in self?.engine?.typed(t) }
         model.onStop = { [weak self] in self?.stopSession() }
         model.onHide = { [weak self] in self?.panel.orderOut(nil) }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = MenuBarIcon.image(phase: 0, active: false)
-        statusItem.button?.toolTip = L("耳语同传", "Hushpiece")
+        statusItem.button?.toolTip = L("Talkin", "Talkin")
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -80,6 +83,9 @@ import SwiftUI
             self.model.speaking = false
             self.model.remoteActive = false
             self.model.listeners = []
+            self.model.starting = false
+            self.model.banner = ""
+            self.syncLanguages()
             if self.quitWhenSessionEnds { self.quit() }
             then?()
         }
@@ -128,6 +134,7 @@ import SwiftUI
             case "show": showPanel()
             case "onboarding": showOnboardingWindow()
             case "settings": showSettingsWindow()
+            case "languages" where r.args.count == 2: pickLanguages(remote: r.args[0], mine: r.args[1])
             case "quit": quit()
             default: Log.info("unknown control command \(r.cmd)")
             }
@@ -201,11 +208,11 @@ import SwiftUI
         menu.addItem(tm)
         menu.addItem(.separator())
 
-        menu.addItem(langMenu(L("对方说", "They speak"), current: st.remoteLang, tag: 1))
-        menu.addItem(langMenu(L("我说", "I speak"), current: st.myLang, tag: 2))
+        menu.addItem(langMenu(L("对方说", "They speak"), current: model.remoteID, tag: 1))
+        menu.addItem(langMenu(L("我说", "I speak"), current: model.myID, tag: 2))
         menu.addItem(appMenu())
         if engine != nil {
-            let note = NSMenuItem(title: L("（语言和声音来源的修改在下次开始时生效）", "(Language and source changes apply next time you start)"), action: nil, keyEquivalent: "")
+            let note = NSMenuItem(title: L("（声音来源下次开始时生效）", "(Audio source changes apply next session)"), action: nil, keyEquivalent: "")
             note.isEnabled = false
             menu.addItem(note)
         }
@@ -215,7 +222,7 @@ import SwiftUI
         menu.addItem(item(L("设置…", "Settings…"), #selector(menuSettings), ","))
         menu.addItem(item(L("使用引导…", "Setup Guide…"), #selector(menuOnboarding), ""))
         menu.addItem(.separator())
-        menu.addItem(item(L("退出耳语同传", "Quit Hushpiece"), #selector(menuQuit), "q"))
+        menu.addItem(item(L("退出Talkin", "Quit Talkin"), #selector(menuQuit), "q"))
     }
 
     private func item(_ title: String, _ sel: Selector, _ key: String) -> NSMenuItem {
@@ -296,8 +303,32 @@ import SwiftUI
 
     @objc private func menuPickLang(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
-        if sender.tag == 1 { Prefs.shared.remoteLang = id } else { Prefs.shared.myLang = id }
-        Task { await OnboardingModel.ensureModelsQuietly() }
+        pickLanguages(remote: sender.tag == 1 ? id : model.remoteID, mine: sender.tag == 2 ? id : model.myID)
+    }
+
+    private func syncLanguages() {
+        model.setLanguages(remote: Lang.of(Prefs.shared.remoteLang), mine: Lang.of(Prefs.shared.myLang))
+    }
+
+    private func pickLanguages(remote: String, mine: String) {
+        guard !model.starting, !model.switching, !stopping,
+              Lang.all.contains(where: { $0.id == remote }), Lang.all.contains(where: { $0.id == mine }) else { return }
+        let same = translationLang(remote) == translationLang(mine)
+        let nextRemote = same && remote == model.remoteID ? model.myID : remote
+        let nextMine = same && mine == model.myID ? model.remoteID : mine
+        guard translationLang(nextRemote) != translationLang(nextMine),
+              nextRemote != model.remoteID || nextMine != model.myID else { return }
+        Task {
+            if let engine {
+                guard await engine.changeLanguages(remote: nextRemote, mine: nextMine) else { return }
+            }
+            if !quitWhenSessionEnds {
+                Prefs.shared.remoteLang = nextRemote
+                Prefs.shared.myLang = nextMine
+            }
+            if engine == nil { syncLanguages() }
+            Log.info("languages: \(nextRemote) ⇄ \(nextMine)")
+        }
     }
 
     @objc private func menuPickApp(_ sender: NSMenuItem) {
@@ -319,7 +350,7 @@ import SwiftUI
         if onboardingWindow == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 520),
                              styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-            w.title = L("欢迎使用耳语同传", "Welcome to Hushpiece")
+            w.title = L("欢迎使用Talkin", "Welcome to Talkin")
             w.titlebarAppearsTransparent = true
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: OnboardingView(m: OnboardingModel(), done: { [weak self, weak w] start in
@@ -338,7 +369,7 @@ import SwiftUI
         if settingsWindow == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 540),
                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            w.title = L("耳语同传 设置", "Hushpiece Settings")
+            w.title = L("Talkin 设置", "Talkin Settings")
             w.isReleasedWhenClosed = false
             w.contentView = NSHostingView(rootView: SettingsView(overlay: model))
             w.center()
@@ -369,6 +400,10 @@ import SwiftUI
     nonisolated func windowWillClose(_ notification: Notification) {
         MainActor.assumeIsolated {
             let closing = notification.object as? NSWindow
+            if closing === onboardingWindow {
+                onboardingWindow = nil
+                if engine == nil { syncLanguages() }
+            }
             let others = [onboardingWindow, settingsWindow].compactMap { $0 }.filter { $0 !== closing && $0.isVisible }
             if others.isEmpty { NSApp.setActivationPolicy(.accessory) }
         }
@@ -402,18 +437,18 @@ enum MenuBarIcon {
     }
 }
 
-/// `hushpiece app` / launching the bundle / `hushpiece run`: start the menu bar app.
+/// `talkin app` / launching the bundle / `talkin run`: start the menu bar app.
 @MainActor func runAppMode(start cfg: RunConfig?, quitWhenSessionEnds: Bool, showOnboarding: Bool) -> Never {
     if let pid = AppInstance.runningPID() {
         // Second launch (e.g. double-clicking the app again): hand over to the running one.
         try? Control.post(ControlRequest(cmd: showOnboarding ? "onboarding" : "show"))
-        print(L("耳语同传已在运行 (pid \(pid))", "Hushpiece is already running (pid \(pid))"))
+        print(L("Talkin已在运行 (pid \(pid))", "Talkin is already running (pid \(pid))"))
         exit(0)
     }
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)
     // Test hook: render the windows in a given appearance without touching the user's system setting.
-    switch ProcessInfo.processInfo.environment["HUSHPIECE_APPEARANCE"] {
+    switch ProcessInfo.processInfo.environment["TALKIN_APPEARANCE"] {
     case "dark": app.appearance = NSAppearance(named: .darkAqua)
     case "light": app.appearance = NSAppearance(named: .aqua)
     default: break

@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 // MARK: - Palette (the panel is always dark, like film subtitles; matches the app icon:
-// white = what was said, amber = what Hushpiece produced for the other side)
+// white = what was said, amber = what Talkin produced for the other side)
 
 enum Palette {
     static let panel = Color(red: 0.067, green: 0.071, blue: 0.106)
@@ -33,6 +33,10 @@ final class OverlayModel: ObservableObject {
 
     @Published var active = false              // a session is running
     @Published var starting = false
+    @Published var switching = false
+    @Published var languageError = ""
+    @Published var remoteID = Prefs.shared.remoteLang
+    @Published var myID = Prefs.shared.myLang
     @Published var remoteName = L("英语", "English")
     @Published var myName = L("中文", "Chinese")
     @Published var remoteShort = L("英", "EN")
@@ -47,13 +51,21 @@ final class OverlayModel: ObservableObject {
 
     /// What the user toggles is remembered; what a session sets from CLI flags (--subtitles-only)
     /// is not — `persist` is off while a session applies its config.
-    @Published var translateMe = Prefs.shared.translateMe { didSet { if persist { Prefs.shared.translateMe = translateMe } } }
+    @Published var translateMe = Prefs.shared.translateMe {
+        didSet {
+            if persist { Prefs.shared.translateMe = translateMe }
+            onTranslateChanged?(translateMe)
+        }
+    }
+    var onTranslateChanged: ((Bool) -> Void)?
     private var persist = true
     @Published var fontSize = CGFloat(Prefs.shared.fontSize) { didSet { Prefs.shared.fontSize = Double(fontSize) } }
     @Published var compact = Prefs.shared.compact { didSet { Prefs.shared.compact = compact; onCompactChanged?(compact) } }
     @Published var opacity = Prefs.shared.opacity { didSet { Prefs.shared.opacity = opacity } }
 
     var onType: ((String) -> Void)?
+    var onLanguages: ((String, String) -> Void)?
+    var onStart: (() -> Void)?
     var onStop: (() -> Void)?
     var onHide: (() -> Void)?
     var onCompactChanged: ((Bool) -> Void)?
@@ -63,13 +75,25 @@ final class OverlayModel: ObservableObject {
         if lines.count > 300 { lines.removeFirst(lines.count - 300) }
     }
 
+    func setLanguages(remote: Lang, mine: Lang) {
+        remoteID = remote.id
+        myID = mine.id
+        remoteName = remote.plain
+        myName = mine.plain
+        remoteShort = remote.short
+        myShort = mine.short
+        remoteLive = ""
+        remoteLivePreview = ""
+        meLive = ""
+        languageError = ""
+    }
+
     func resetForSession(remote: Lang, mine: Lang, translateMe: Bool) {
         let apply = {
-            self.lines = []; self.remoteLive = ""; self.remoteLivePreview = ""; self.meLive = ""
+            self.lines = []
             self.banner = ""; self.listeners = []; self.outputDevice = nil; self.notHeard = false
             self.captureConnected = true; self.speaking = false; self.remoteActive = false
-            self.remoteName = remote.plain; self.myName = mine.plain
-            self.remoteShort = remote.short; self.myShort = mine.short
+            self.setLanguages(remote: remote, mine: mine)
             self.persist = false
             self.translateMe = translateMe
             self.persist = true
@@ -87,6 +111,9 @@ struct OverlayView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+            if !m.languageError.isEmpty {
+                Text(m.languageError).font(.caption).foregroundStyle(Palette.warn).lineLimit(2)
+            }
             if !m.compact { statusRow }
             if m.compact { compactBody } else { transcript; inputBar }
         }
@@ -106,11 +133,21 @@ struct OverlayView: View {
     private var header: some View {
         HStack(spacing: 10) {
             statusPill
-            Text("\(m.remoteShort) → \(m.myShort)")
-                .font(.system(size: 11, weight: .semibold))
-                .padding(.horizontal, 7).padding(.vertical, 2)
-                .background(Color.white.opacity(0.10), in: Capsule())
-                .help(L("对方说\(m.remoteName)，字幕显示\(m.myName)", "They speak \(m.remoteName); subtitles in \(m.myName)"))
+            Menu {
+                Picker(L("对方说", "They speak"), selection: Binding(get: { m.remoteID }, set: { m.onLanguages?($0, m.myID) })) {
+                    ForEach(Lang.all) { Text($0.name).tag($0.id) }
+                }
+                Picker(L("我说", "I speak"), selection: Binding(get: { m.myID }, set: { m.onLanguages?(m.remoteID, $0) })) {
+                    ForEach(Lang.all) { Text($0.name).tag($0.id) }
+                }
+                Divider()
+                Button(L("交换语言", "Swap languages")) { m.onLanguages?(m.myID, m.remoteID) }
+            } label: {
+                Text(m.switching ? L("切换中…", "Switching…") : "\(m.remoteShort) → \(m.myShort)")
+                    .font(.system(size: 11, weight: .semibold))
+            }
+            .menuStyle(.borderlessButton).fixedSize().disabled(m.starting || m.switching)
+            .help(L("点击切换双方语言", "Change either language"))
             if m.speaking {
                 Label(L("正在用\(m.remoteName)播报", "Speaking in \(m.remoteName)"), systemImage: "speaker.wave.2.fill")
                     .font(.system(size: 11, weight: .medium)).foregroundStyle(Palette.amber)
@@ -129,11 +166,12 @@ struct OverlayView: View {
                 }
             }
             .buttonStyle(.plain)
-            .help(L("关掉后只送你的原声，比如你想直接说\(m.remoteName)时", "Off: only your own voice goes out, e.g. when you want to speak \(m.remoteName) yourself"))
+            .help(L("关闭后不再翻译麦克风。原声由声音设置单独控制。", "Stop translating your microphone. Original audio is controlled separately in Settings."))
             .accessibilityLabel(L("翻译我的话", "Translate me"))
             .accessibilityValue(m.translateMe ? L("开", "on") : L("关", "off"))
             iconButton("textformat.size.smaller", L("字号减小", "Smaller text")) { m.fontSize = max(13, m.fontSize - 2) }
             iconButton("textformat.size.larger", L("字号增大", "Larger text")) { m.fontSize = min(40, m.fontSize + 2) }
+            iconButton("eraser", L("清空已显示的字幕（保留本机记录）", "Clear displayed lines (keeps the transcript)")) { m.lines.removeAll(); draft = "" }
             iconButton(m.compact ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
                        m.compact ? L("展开", "Expand") : L("紧凑模式（只显示一行字幕）", "Compact mode (one line of subtitles)")) { m.compact.toggle() }
             iconButton("minus", L("隐藏字幕窗（同传继续，点菜单栏图标可恢复）", "Hide the panel (interpreting continues; bring it back from the menu bar)")) { m.onHide?() }
@@ -145,6 +183,8 @@ struct OverlayView: View {
                 }
                 .buttonStyle(.plain)
                 .help(L("结束同传并保存记录", "End interpreting and save the transcript"))
+            } else if !m.starting {
+                Button(L("开始", "Start")) { m.onStart?() }.controlSize(.small)
             }
         }
         .frame(height: 26)
@@ -175,7 +215,7 @@ struct OverlayView: View {
     private var statusRow: some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 14) {
-                if let out = m.outputDevice {
+                if m.active, let out = m.outputDevice {
                     if m.listeners.isEmpty {
                         Label(L("会议软件还没把麦克风设成 \(out)，你的\(m.remoteName)译文不会播出", "No meeting app is using \(out) as its microphone yet, so your \(m.remoteName) translation won't be heard"), systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(Palette.warn)
@@ -219,7 +259,7 @@ struct OverlayView: View {
             }
             .scrollIndicators(.never)
             .defaultScrollAnchor(.bottom)
-            .onChange(of: m.lines.count) { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("live", anchor: .bottom) } }
+            .onChange(of: m.lines.last?.id) { withAnimation(.easeOut(duration: 0.2)) { proxy.scrollTo("live", anchor: .bottom) } }
             .onChange(of: m.remoteLive) { proxy.scrollTo("live", anchor: .bottom) }
             .onChange(of: m.meLive) { proxy.scrollTo("live", anchor: .bottom) }
         }
@@ -232,7 +272,7 @@ struct OverlayView: View {
                 .font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.dim)
             Text(m.active ? L("对方的\(m.remoteName)会以\(m.myName)字幕显示在这里；你说的\(m.myName)会翻成\(m.remoteName)显示在右侧",
                               "Their \(m.remoteName) appears here as \(m.myName) subtitles; what you say in \(m.myName) appears on the right in \(m.remoteName)")
-                          : L("点菜单栏的耳语同传图标 → 开始同传", "Click the Hushpiece icon in the menu bar → Start"))
+                          : L("点菜单栏的Talkin图标 → 开始同传", "Click the Talkin icon in the menu bar → Start"))
                 .font(.system(size: 12)).foregroundStyle(Palette.faint).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -353,7 +393,7 @@ final class OverlayPanel: NSPanel, NSWindowDelegate {
         self.init(contentRect: rect,
                   styleMask: [.nonactivatingPanel, .titled, .resizable, .fullSizeContentView],
                   backing: .buffered, defer: false)
-        title = L("耳语同传", "Hushpiece")
+        title = L("Talkin", "Talkin")
         titlebarAppearsTransparent = true
         titleVisibility = .hidden
         for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { standardWindowButton(b)?.isHidden = true }

@@ -5,6 +5,21 @@ import Translation
 
 // MARK: - Streaming speech-to-text (on-device SpeechAnalyzer)
 
+struct FillerFilter {
+    private var previous: (text: String, end: Double)?
+
+    mutating func accepts(_ text: String, end: Double, final: Bool) -> Bool {
+        let token = text.lowercased().filter(\.isLetter)
+        guard ["あ", "ああ", "ア", "啊", "啊啊", "嗯", "ah", "uh", "um"].contains(token) else {
+            if final { previous = nil }
+            return true
+        }
+        let duplicate = previous.map { $0.text == token && end - $0.end < 3 } ?? false
+        if final { previous = (token, end) }
+        return !duplicate
+    }
+}
+
 final class StreamTranscriber {
     let locale: Locale
     var onVolatile: ((String) -> Void)?
@@ -25,9 +40,20 @@ final class StreamTranscriber {
         return matchesScript(text, lang: locale.identifier)
     }
 
-    /// Locales this process is actively transcribing; never released.
-    nonisolated(unsafe) private static var inUse = Set<String>()
+    nonisolated(unsafe) private static var inUse = [String: Int]()
     private static let inUseLock = NSLock()
+    private var heldLocale: String?
+
+    private func releaseLocale() {
+        Self.inUseLock.withLock {
+            guard let heldLocale else { return }
+            self.heldLocale = nil
+            Self.inUse[heldLocale, default: 1] -= 1
+            if Self.inUse[heldLocale] == 0 { Self.inUse.removeValue(forKey: heldLocale) }
+        }
+    }
+
+    deinit { releaseLocale() }
 
     /// macOS lets one app hold at most `maximumReservedLocales` (5) speech locales. Switching
     /// language pairs over time fills that up ("Too many allocated locales"), so release the
@@ -37,7 +63,7 @@ final class StreamTranscriber {
         let id = locale.identifier(.bcp47)
         guard !reserved.contains(where: { $0.identifier(.bcp47) == id }),
               reserved.count >= AssetInventory.maximumReservedLocales else { return }
-        inUseLock.lock(); let keep = inUse; inUseLock.unlock()
+        let keep = inUseLock.withLock { Set(inUse.keys) }
         for r in reserved where !keep.contains(r.identifier(.bcp47)) {
             let ok = await AssetInventory.release(reservedLocale: r)
             Log.info("released speech locale \(r.identifier(.bcp47)) to make room for \(id): \(ok)")
@@ -56,32 +82,40 @@ final class StreamTranscriber {
 
     func start() async throws {
         guard let supported = await SpeechTranscriber.supportedLocale(equivalentTo: locale) else {
-            throw NSError(domain: "hushpiece", code: 1, userInfo: [NSLocalizedDescriptionKey: "speech locale \(locale.identifier) not supported"])
+            throw NSError(domain: "talkin", code: 1, userInfo: [NSLocalizedDescriptionKey: "speech locale \(locale.identifier) not supported"])
         }
         let transcriber = SpeechTranscriber(locale: supported,
                                             transcriptionOptions: [],
                                             reportingOptions: [.volatileResults, .fastResults],
                                             attributeOptions: [])
-        Self.inUseLock.lock(); Self.inUse.insert(supported.identifier(.bcp47)); Self.inUseLock.unlock()
+        Self.inUseLock.withLock {
+            let identifier = supported.identifier(.bcp47)
+            heldLocale = identifier
+            Self.inUse[identifier, default: 0] += 1
+        }
         try await Self.ensureAssets(supported)
-        let analyzer = SpeechAnalyzer(modules: [transcriber],
-                                      options: .init(priority: .userInitiated, modelRetention: .processLifetime))
-        analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber])
+        let detector = SpeechDetector(detectionOptions: .init(sensitivityLevel: .medium), reportResults: false)
+        let modules: [any SpeechModule] = [detector, transcriber]
+        let analyzer = SpeechAnalyzer(modules: modules,
+                                      options: .init(priority: .userInitiated, modelRetention: .whileInUse))
+        analyzerFormat = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: modules)
         let (stream, cont) = AsyncStream.makeStream(of: AnalyzerInput.self, bufferingPolicy: .unbounded)
         continuation = cont
         self.analyzer = analyzer
         resultsTask = Task { [weak self] in
+            var filter = FillerFilter()
             do {
                 for try await r in transcriber.results {
                     let text = String(r.text.characters).trimmingCharacters(in: .whitespacesAndNewlines)
-                    if ProcessInfo.processInfo.environment["CALLTRANS_DEBUG"] != nil {
+                    if ProcessInfo.processInfo.environment["TALKIN_DEBUG"] != nil {
                         Log.info("asr \(self?.locale.identifier ?? "") \(r.isFinal ? "FINAL" : "vol") [\(r.range.start.seconds)-\(r.range.end.seconds)] \(text)")
                     }
+                    let accepted = self?.fits(text) == true && filter.accepts(text, end: r.range.end.seconds, final: r.isFinal)
                     if r.isFinal {
-                        if let self, self.fits(text) { self.onFinal?(text) }
+                        if accepted { self?.onFinal?(text) }
                         self?.onVolatile?("")
-                    } else if isMeaningful(text) {
-                        self?.onVolatile?(text)
+                    } else {
+                        self?.onVolatile?(accepted ? text : "")
                     }
                 }
             } catch {
@@ -120,7 +154,7 @@ final class StreamTranscriber {
     func forceFinalize() async {
         let t0 = Date()
         do { try await analyzer?.finalize(through: nil) } catch { Log.info("finalize \(locale.identifier) failed: \(error)") }
-        if ProcessInfo.processInfo.environment["CALLTRANS_DEBUG"] != nil {
+        if ProcessInfo.processInfo.environment["TALKIN_DEBUG"] != nil {
             Log.info("finalize \(locale.identifier) took \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
         }
     }
@@ -134,6 +168,14 @@ final class StreamTranscriber {
         takeContinuation()?.finish()
         try? await analyzer?.finalizeAndFinishThroughEndOfInput()
         await resultsTask?.value
+        releaseLocale()
+    }
+
+    func cancel() async {
+        resultsTask?.cancel()
+        takeContinuation()?.finish()
+        await analyzer?.cancelAndFinishNow()
+        releaseLocale()
     }
 }
 
@@ -198,16 +240,27 @@ final class Voice {
     let voice: AVSpeechSynthesisVoice?
     let rate: Float
 
-    init(language: String, name: String?, rate: Double) {
-        let all = AVSpeechSynthesisVoice.speechVoices().filter { $0.language.hasPrefix(language) }
-        if let name, let v = all.first(where: { $0.name.localizedCaseInsensitiveContains(name) }) {
-            voice = v
-        } else {
-            // Prefer premium > enhanced > Daniel (the classic en-GB voice) > anything.
-            voice = all.max { a, b in
-                (a.quality.rawValue, a.name == "Daniel" ? 1 : 0) < (b.quality.rawValue, b.name == "Daniel" ? 1 : 0)
-            } ?? AVSpeechSynthesisVoice(language: language)
+    static func choices(for language: String) -> [AVSpeechSynthesisVoice] {
+        let available = AVSpeechSynthesisVoice.speechVoices().filter {
+            translationLang($0.language) == translationLang(language) && !$0.voiceTraits.contains(.isNoveltyVoice)
+                && !$0.identifier.hasPrefix("com.apple.eloquence.")
+                && !$0.identifier.hasPrefix("com.apple.speech.synthesis.voice.")
         }
+        func rank(_ item: AVSpeechSynthesisVoice) -> (Int, Int, Int, String, String) {
+            (-item.quality.rawValue, item.language == language ? 0 : 1,
+             item.identifier.contains("super-compact") ? 1 : 0, item.name, item.identifier)
+        }
+        var seen = Set<String>()
+        return available.sorted { rank($0) < rank($1) }.filter {
+            seen.insert("\($0.language):\($0.name):\($0.quality.rawValue)").inserted
+        }
+    }
+
+    init(language: String, name: String?, rate: Double) {
+        let all = Self.choices(for: language)
+        voice = name.flatMap { selection in
+            all.first { $0.identifier == selection } ?? all.first { $0.name.caseInsensitiveCompare(selection) == .orderedSame }
+        } ?? all.first ?? AVSpeechSynthesisVoice(language: language)
         self.rate = Float(rate)
     }
 

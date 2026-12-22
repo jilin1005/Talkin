@@ -5,12 +5,10 @@ import SwiftUI
 
 @MainActor final class SettingsModel: ObservableObject {
     private let p = Prefs.shared
-    @Published var myLang: String { didSet { p.myLang = myLang } }
-    @Published var remoteLang: String { didSet { p.remoteLang = remoteLang; if !voices.contains(where: { $0.name == voiceName }) { voiceName = "" } } }
     @Published var remoteApp: String { didSet { p.remoteApp = remoteApp.isEmpty ? nil : remoteApp } }
     @Published var micName: String { didSet { p.micName = micName.isEmpty ? nil : micName } }
     @Published var outputName: String { didSet { p.outputName = outputName.isEmpty ? nil : outputName } }
-    @Published var voiceName: String { didSet { p.voiceName = voiceName.isEmpty ? nil : voiceName } }
+    @Published var voiceID = ""
     @Published var rate: Double { didSet { p.rate = rate } }
     @Published var passthrough: Bool { didSet { p.passthrough = passthrough } }
     @Published var echoGuard: String { didSet { p.echoGuard = echoGuard } }
@@ -21,8 +19,8 @@ import SwiftUI
     private let synth = AVSpeechSynthesizer()
 
     init() {
-        myLang = p.myLang; remoteLang = p.remoteLang; remoteApp = p.remoteApp ?? ""
-        micName = p.micName ?? ""; outputName = p.outputName ?? ""; voiceName = p.voiceName ?? ""
+        remoteApp = p.remoteApp ?? ""
+        micName = p.micName ?? ""; outputName = p.outputName ?? ""
         rate = p.rate; passthrough = p.passthrough; echoGuard = p.echoGuard
         speakOnlyWhenListened = p.speakOnlyWhenListened
         launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -32,14 +30,22 @@ import SwiftUI
     var isBundled: Bool { Bundle.main.bundleURL.pathExtension == "app" }
     /// The language this process is actually showing (fixed at launch).
     let launchedUILanguage = Prefs.shared.uiLanguage
-    var voices: [AVSpeechSynthesisVoice] {
-        AVSpeechSynthesisVoice.speechVoices().filter { $0.language == remoteLang || $0.language.prefix(2) == remoteLang.prefix(2) }
-            .sorted { ($0.language == remoteLang ? 0 : 1, -$0.quality.rawValue, $0.name) < ($1.language == remoteLang ? 0 : 1, -$1.quality.rawValue, $1.name) }
+    @Published var voices: [AVSpeechSynthesisVoice] = []
+
+    func refreshVoices(_ language: String) {
+        voices = Voice.choices(for: language)
+        voiceID = voices.first { $0.identifier == p.voiceID(for: language) }?.identifier ?? ""
     }
 
-    func preview() {
+    func applyVoice(_ language: String) {
+        let selection = voiceID.isEmpty ? nil : voiceID
+        p.setVoiceID(selection, for: language)
+        AppController.shared?.engine?.changeVoice(identifier: selection, rate: rate)
+    }
+
+    func preview(_ remoteLang: String) {
         let u = AVSpeechUtterance(string: OnboardingModel.samples[translationLang(remoteLang)] ?? "Hello")
-        u.voice = Voice(language: remoteLang, name: voiceName.isEmpty ? nil : voiceName, rate: rate).voice
+        u.voice = Voice(language: remoteLang, name: voiceID, rate: rate).voice
         u.rate = AVSpeechUtteranceDefaultSpeechRate * Float(rate)
         synth.stopSpeaking(at: .immediate)
         synth.speak(u)
@@ -74,7 +80,7 @@ struct SettingsView: View {
             HStack(spacing: 14) {
                 BrandMark(size: 56)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(L("耳语同传 Hushpiece", "Hushpiece 耳语同传")).font(.system(size: 16, weight: .semibold))
+                    Text(L("Talkin", "Talkin")).font(.system(size: 16, weight: .semibold))
                     Text(L("版本 \(version) · 识别、翻译、发音都在本机完成", "Version \(version) · recognition, translation and speech all on this Mac")).font(.system(size: 12)).foregroundStyle(.secondary)
                 }
             }
@@ -92,7 +98,7 @@ struct SettingsView: View {
             }
             if s.uiLanguage != s.launchedUILanguage {
                 HStack {
-                    Text(L("重新打开耳语同传后生效", "Takes effect when Hushpiece reopens")).font(.caption).foregroundStyle(.secondary)
+                    Text(L("重新打开Talkin后生效", "Takes effect when Talkin reopens")).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if s.isBundled { Button(L("立即重新打开", "Reopen Now")) { AppController.shared?.relaunch() } }
                 }
@@ -104,11 +110,15 @@ struct SettingsView: View {
 
     private var audio: some View {
         Form {
-            Section(L("语言（下次开始同传时生效）", "Languages (apply next time you start)")) {
-                Picker(L("我说", "I speak"), selection: $s.myLang) { ForEach(Lang.all) { Text($0.name).tag($0.id) } }
-                Picker(L("对方说", "They speak"), selection: $s.remoteLang) { ForEach(Lang.all) { Text($0.name).tag($0.id) } }
+            Section(L("语言", "Languages")) {
+                Picker(L("我说", "I speak"), selection: Binding(get: { overlay.myID }, set: { overlay.onLanguages?(overlay.remoteID, $0) })) { ForEach(Lang.all) { Text($0.name).tag($0.id) } }
+                Picker(L("对方说", "They speak"), selection: Binding(get: { overlay.remoteID }, set: { overlay.onLanguages?($0, overlay.myID) })) { ForEach(Lang.all) { Text($0.name).tag($0.id) } }
+                if overlay.switching { Text(L("正在切换语言…", "Switching languages…")) }
+                if !overlay.languageError.isEmpty { Text(overlay.languageError).foregroundStyle(.orange) }
             }
-            Section(L("声音", "Audio")) {
+            .disabled(overlay.switching || overlay.starting)
+            voiceSection
+            Section(L("音频设备与原声（下次开始时生效）", "Devices and original audio (next session)")) {
                 Picker(L("只听这个软件", "Listen to"), selection: $s.remoteApp) {
                     Text(L("全部系统声音", "All system audio")).tag("")
                     ForEach(runningApps(), id: \.self) { Text($0).tag($0) }
@@ -128,20 +138,33 @@ struct SettingsView: View {
                     Text(L("一直关", "Always off")).tag("off")
                 }
             }
-            Section(L("译文语音", "Translation voice")) {
-                Picker(L("语音", "Voice"), selection: $s.voiceName) {
-                    Text(L("自动（最自然的\(Lang.of(s.remoteLang).plain)语音）", "Automatic (the most natural \(Lang.of(s.remoteLang).plain) voice)")).tag("")
-                    ForEach(s.voices, id: \.identifier) { v in Text("\(v.name)（\(v.language)）").tag(v.name) }
-                }
-                HStack {
-                    Text(L("语速", "Rate"))
-                    Slider(value: $s.rate, in: 0.7...1.3, step: 0.05)
-                    Text(String(format: "%.2f×", s.rate)).monospacedDigit().frame(width: 50)
-                    Button(L("试听", "Preview")) { s.preview() }
-                }
-            }
         }
         .formStyle(.grouped)
+    }
+
+    private var voiceSection: some View {
+        Section(L("译文语音", "Translation voice")) {
+            Picker(L("语音", "Voice"), selection: Binding(get: { s.voiceID }, set: { s.voiceID = $0; s.applyVoice(overlay.remoteID) })) {
+                Text(L("自动", "Automatic") + " · " + (s.voices.first?.name ?? overlay.remoteName)).tag("")
+                ForEach(s.voices, id: \.identifier) { voice in
+                    let quality = voice.quality == .premium ? "Premium" : voice.quality == .enhanced ? "Enhanced" : L("标准", "Standard")
+                    Text("\(voice.name) · \(voice.language) · \(quality)").tag(voice.identifier)
+                }
+            }
+            HStack {
+                Text(L("语速", "Rate"))
+                Slider(value: $s.rate, in: 0.7...1.3, step: 0.05) { editing in
+                    if !editing { s.applyVoice(overlay.remoteID) }
+                }
+                Text(String(format: "%.2f×", s.rate)).monospacedDigit().frame(width: 50)
+                Button(L("试听", "Preview")) { s.preview(overlay.remoteID) }
+            }
+            Text(L("更多音色：系统设置 → 辅助功能 → 朗读与语音。下载增强或优质语音后切回此处。", "Download Enhanced or Premium voices in System Settings → Accessibility → Read & Speak, then return here."))
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .disabled(overlay.switching)
+        .onChange(of: overlay.remoteID, initial: true) { s.refreshVoices(overlay.remoteID) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in s.refreshVoices(overlay.remoteID) }
     }
 
     private var subtitles: some View {
@@ -185,17 +208,17 @@ struct SettingsView: View {
 
     private var advanced: some View {
         let exe = (Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])).resolvingSymlinksInPath().path
-        let link = "ln -sf \"\(exe)\" \"$(brew --prefix 2>/dev/null || echo /usr/local)/bin/hushpiece\""
+        let link = "ln -sf \"\(exe)\" \"$(brew --prefix 2>/dev/null || echo /usr/local)/bin/talkin\""
         let mcp = """
         {
           "mcpServers": {
-            "hushpiece": { "command": "\(exe)", "args": ["mcp"] }
+            "talkin": { "command": "\(exe)", "args": ["mcp"] }
           }
         }
         """
         return Form {
-            Section(L("命令行 hushpiece", "Command line: hushpiece")) {
-                Text(L("在终端运行下面这行，就能使用 hushpiece start / stop / status / say / transcript 等命令。", "Run this line in Terminal to get hushpiece start / stop / status / say / transcript and friends.")).font(.caption).foregroundStyle(.secondary)
+            Section(L("命令行 talkin", "Command line: talkin")) {
+                Text(L("在终端运行下面这行，就能使用 talkin start / stop / status / say / transcript 等命令。", "Run this line in Terminal to get talkin start / stop / status / say / transcript and friends.")).font(.caption).foregroundStyle(.secondary)
                 copyRow(link)
             }
             Section(L("MCP（让 AI 助手读取会议记录、控制同传）", "MCP (let AI assistants read transcripts and control interpreting)")) {

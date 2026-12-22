@@ -1,116 +1,57 @@
-# 耳语同传 Hushpiece — 本机双向会议同传
+# Talkin
 
-![icon](Resources/Brand/icon-1024.png)
+macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你说中文，Talkin 把译文读进虚拟麦克风。也可以只看字幕，自己开口回答。
 
-和外语同事开会时用，支持企业微信、飞书、钉钉、腾讯会议、微信、Zoom、Teams 等任何会议软件：
+基于 [zhitongblog / Hushpiece（耳语同传）](https://github.com/zhitongblog/hushpiece/tree/v1.1.0) 二次开发。感谢原作者 xiangdong li 提供的本地同传、音频路由和字幕实现。Talkin 独立维护，沿用 [MIT 许可证](LICENSE)，不是原作官方版本。
 
-- **对方说外语** → 屏幕上的字幕浮窗实时显示你的语言（附原文）
-- **你说母语** → 自动翻译，用对方语言的语音通过虚拟麦克风送进会议，对方直接听到译文
-- 浮窗里也可以打字，回车后用对方的语言念出来
-- 每次会议自动保存双语对照记录（只存文字，不存录音）
+## 相比原版的变化
 
-语音识别、翻译、语音合成全部用 macOS 26 自带的本机模型：不需要 API key、不联网、不收费。
+- **减少静音刷屏**：使用 Apple SpeechDetector 检测人声。对「あ、啊、嗯、uh」等短时间连续重复的语气词去重，不直接屏蔽单字回答。
+- **通话中切语言**：点击字幕窗顶部的 `英 → 中`，修改「对方说」「我说」或交换语言。菜单栏和设置页也能切换。新模型准备好后才替换旧模型，保留历史字幕，停止旧语言的待播语音。缺模型时保持原语言。
+- **精简音色**：过滤 Wobble 等趣味音色和老式合成音，优先使用已安装的高质量声音。按语言记住音色 ID，试听和实际播报共用同一套选择逻辑。选择后下一句生效。
+- **默认只送译文**：不混入自己的原声。需要混合输出时，在「设置 → 语言与声音」开启原声，下次开始时生效。
+- **字幕窗快捷操作**：可直接开始同传，点橡皮擦清空已显示的字幕和输入框。清屏不会删除本地会话记录。
 
-支持的语言（任意两种互译）：中文（普通话、台湾）、英语（英国、美国、澳大利亚、印度）、日语、韩语、法语、德语、西班牙语、意大利语、葡萄牙语。`hushpiece langs` 列出全部。
+## 安装
 
-## 下载
+需要 Apple Silicon Mac、macOS 26 或更新版本。模型首次下载需要网络。语音识别、翻译和合成使用 Apple 本机框架，无需 API Key。
 
-- **Homebrew**：`brew install --cask zhitongblog/tap/hushpiece`（同时安装 `hushpiece` 命令）
-- **GitHub**：[Releases](https://github.com/zhitongblog/hushpiece/releases/latest) 下载 `Hushpiece-x.y.z.dmg`（已签名并经苹果公证），打开后把“耳语同传”拖进“应用程序”。
-- **网站**：https://hushpiece.tobefree.app
-- 界面支持中文和英文，默认跟随系统语言（设置 → 通用 → 界面语言 可以手动切换）。
-- 需要 macOS 26 和 Apple 芯片。让对方直接听到译文语音，还需要一个虚拟音频设备（例如免费的 [BlackHole](https://github.com/ExistentialAudio/BlackHole)：`brew install --cask blackhole-2ch`）；没有它也能用字幕和文字译文。
-
-## 原理
-
-```
-对方声音（ScreenCaptureKit 系统音频） → 对方语言识别 → 翻译 → 字幕浮窗
-你的麦克风 → 你的语言识别 → 停顿断句 → 翻译 → 译文语音 → 虚拟麦克风（会议软件的麦克风）
-                       └──── 你的原声也同时送进虚拟麦克风（播报译文时自动压低）
-```
-
-- **只在有人听时播报**：会议软件没把麦克风设成虚拟麦克风时，译文只显示不播报（避免会前把身边的说话声翻出去）。字幕窗顶部会提示“会议软件还没把麦克风设成 …”。
-- **回声保护**：外放时，对方说话期间暂停识别你的麦克风；检测到耳机（蓝牙 / USB / 耳机孔）时自动关闭。
-- **断线自动重连**：点了菜单栏紫色录制图标的“停止”，1 秒左右自动连回。
-- **结束不会卡死**：每一步都有时限，6 秒内一定保存记录。
-
-## 从源码构建
+从 [GitHub Releases](https://github.com/jilin1005/Talkin/releases/latest) 下载应用压缩包。当前构建使用本地临时签名，未经过 Apple 公证，macOS 可能阻止打开。推荐从源码构建，需要支持 macOS 26 SDK 的 Xcode 或 Command Line Tools：
 
 ```sh
-brew install --cask blackhole-2ch    # 虚拟麦克风（需要管理员密码）；装完 hushpiece devices 里看不到就重启一次电脑
-scripts/install.sh                    # 编译、签名，装到 /Applications/Hushpiece.app，并把 hushpiece 命令链接进 PATH
-scripts/build-dmg.sh                  # 发布用：签名 + 公证的 DMG（需要 Developer ID 证书和 App Store Connect API 密钥）
+git clone https://github.com/jilin1005/Talkin.git
+cd Talkin
+scripts/build-app.sh
+open dist/Talkin.app
 ```
 
-需要 Xcode 26（Swift 6）。
+将 `dist/Talkin.app` 拖到「应用程序」即可。也可以运行 `scripts/install.sh` 安装到 `/Applications` 并建立 `talkin` 命令链接。Talkin 与 Hushpiece 的应用标识、设置和记录目录相互独立。
 
-第一次打开“耳语同传”会出现使用引导：选语言 → 下载模型 → 麦克风权限 → 录屏与系统录音权限 → 虚拟麦克风 → 试一试 → 设置会议软件。每一步自动检测是否完成。
+## 使用 Chrome / OmeTV
 
-权限跟着“启动它的程序”走：从 Finder 打开时授权给“耳语同传”；从终端运行 `hushpiece run/start` 时用终端的权限。
+1. 打开 Talkin，在使用引导里选语言、下载模型，按需授权麦克风和「屏幕与系统录音」。建议提前下载常用的语言组合。
+2. 在菜单栏选择「只听 → Google Chrome」，避免其他应用的声音进入字幕。该选项针对整个应用，不是单个标签页。
+3. **只想练口语**：浏览器继续使用真实麦克风，关闭「翻译我的话」，自己开口回答。
+4. **想让对方听译文**：安装 [BlackHole 2ch](https://github.com/ExistentialAudio/BlackHole)（`brew install --cask blackhole-2ch`），把浏览器的麦克风选为 BlackHole 2ch，扬声器保持耳机。Talkin 的输入选真实麦克风，译文输出选 BlackHole 2ch。刷新通话页面后开始同传。
+5. 在「语言与声音」里试听。若只有标准音色，在「系统设置 → 辅助功能 → 朗读与语音」中下载增强或优质声音，再返回 Talkin。可用音色取决于系统、语言和已下载的语音包。
 
-## 使用
+> 关闭「翻译我的话」不会自动打开原声直通。如果浏览器使用虚拟麦克风且原声直通关闭，对方不会听到你说话。需要直接说话时请切回真实麦克风。
 
-1. 点菜单栏的声波图标 → **开始同传**，屏幕底部出现字幕窗。
-2. 在会议软件里把麦克风选成虚拟麦克风（BlackHole 2ch），扬声器保持耳机或电脑扬声器。
-3. 结束：字幕窗右上角“结束”，或菜单 → 结束同传。记录在菜单 → 会议记录。
+## 本地数据
 
-字幕窗：
+会话文字记录位于 `~/Library/Application Support/Talkin/sessions/`，不保存通话录音。请先征得通话参与者同意，尤其是在保存、分享或导出对话前。切换语言不等于开启新会话，想分开记录请结束后重新开始。
 
-- 左侧大字是对方的话（你的语言），小字是原文；`…` 结尾的是还没说完的实时预览
-- 右侧琥珀色是你的话的译文（对方听到的内容）
-- 顶栏：正在听什么 / 语言对 / “翻译我的话”开关 / 字号 / 紧凑模式（一行电影字幕） / 隐藏（同传继续） / 结束
-- 没有关闭按钮：隐藏后点菜单栏图标 → 显示字幕窗即可恢复
-
-菜单栏菜单：开始/结束、显示字幕窗、翻译我的话、对方说 / 我说（语言）、只听某个软件、会议记录、设置、使用引导。
-
-设置：通用（登录时启动、只在有人听时播报）、语言与声音（麦克风、译文输出设备、原声直通、回声保护、语音和语速试听）、字幕（字号、透明度、紧凑模式）、会议记录、高级（命令行和 MCP 配置一键复制）。
-
-## CLI（`hushpiece`，旧名 `calltrans` 仍可用）
-
-| 命令 | 作用 |
-|---|---|
-| `hushpiece app` | 打开菜单栏 App（和双击 App 一样） |
-| `hushpiece start [选项]` / `stop` / `status` | 开始（App 在运行时交给它）/ 结束 / 状态 |
-| `hushpiece run [选项]` | 前台运行一次同传，结束即退出 |
-| `hushpiece say "文本"` | 让对方听到这句话（不是对方语言的先翻译；`--raw` 不翻译） |
-| `hushpiece setup` / `doctor` / `devices` / `langs` | 使用引导 / 自检 / 列设备 / 列语言 |
-| `hushpiece translate "文本" [--from zh] [--to en]` | 文本翻译 |
-| `hushpiece transcribe 文件 [--lang ja-JP] [--translate] [--to zh]` | 音频文件识别（+翻译） |
-| `hushpiece tts "text" [--lang en-GB] [--output default\|设备] [--save x.caf]` | 试听译文语音 |
-| `hushpiece sessions` / `transcript [ID] [--last N]` / `export [ID]` | 会议记录（export 输出 Markdown） |
-
-同传选项（不写就用 App 设置）：`--remote-lang en-GB`、`--my-lang zh-CN`、`--app 企业微信`、`--mic 名称`、`--output 名称`、`--voice Daniel`、`--rate 1.0`、`--no-passthrough`、`--echo-guard auto|on|off`（`--no-gate` = off）、`--always-speak`、`--subtitles-only`、`--no-overlay`、`--font-size 20`。测试用：`--remote-file`、`--mic-file`、`--mic-file-delay`。
-
-数据目录：`~/Library/Application Support/Hushpiece/`（`sessions/*.jsonl|.md`、`hushpiece.log`、`status.json`）。设 `HUSHPIECE_HOME` 可以改到别处（自测用它隔离）。
-
-## MCP
+## 命令行与验证
 
 ```sh
-claude mcp add hushpiece -- hushpiece mcp                 # 只读
-claude mcp add hushpiece -- hushpiece mcp --allow-write   # 允许 say_in_call
+talkin doctor
+talkin langs
+talkin start --remote-lang en-US --my-lang zh-CN --app Chrome
+talkin switch ja-JP zh-CN
+talkin status
+talkin stop
 ```
 
-工具：`status`、`doctor`、`list_sessions`、`get_transcript`、`translate_text`，以及需要 `--allow-write` 的 `say_in_call`。
+`switch` 提交切换请求；用 `status` 中的 `remoteLanguage`、`myLanguage` 和 `languageError` 确认结果。运行 `talkin --help` 查看文件转录、TTS、导出和 MCP 等命令。
 
-## 自测
-
-```sh
-scripts/selftest.sh
-```
-
-全程无人值守，在临时数据目录里跑，不会混进你的会议记录：用系统语音生成英文和中文音频，扬声器播放英文测系统声音采集 → 字幕；把中文文件当麦克风输入测 → 译文；测 `say` 和 MCP；再把虚拟麦克风的输出录回来重新识别，确认对方真的听到了译文。
-
-## 已知限制
-
-- 本机翻译适合日常商务对话，专有名词、口语偶尔生硬
-- 一句话说完、停顿约 0.9 秒后才播报译文（句末有句号时 0.4 秒）
-- 外放时，回声保护会在对方说话期间暂停识别你；双方抢话时以对方为准。建议戴耳机
-- macOS 限制每个 App 同时占用 5 种语言的识别模型；切换语言时会自动释放不用的
-
-## 品牌
-
-图标源文件在 `Resources/Brand/`：`icon.svg`（大尺寸）、`icon-small.svg`（16/32 px 简化版）、`menubar.svg`（菜单栏模板图）。白色声波 = 原话，琥珀色 = 译文。
-
-## 许可
-
-MIT
+构建后运行 `scripts/check-talkin.sh`。需要 `ffmpeg` 以及英、中、日语模型。脚本使用合成音频和独立临时目录，检查静音、噪声、短回答、音色过滤和会话内切换；不读取真实麦克风，不向虚拟麦克风播音。实际通话中的噪声、延迟和音质仍取决于设备和环境。

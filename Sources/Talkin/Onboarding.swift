@@ -47,7 +47,7 @@ struct BrandMark: View {
     @Published var screenAsked = false
     @Published var virtualMic: String?
     @Published var listeners: [String] = []
-    @Published var meetingApp = UILang.isZh ? "wecom" : "zoom"
+    @Published var meetingApp = "chrome"
 
     @Published var testRunning = false
     @Published var testHeard = ""
@@ -68,7 +68,7 @@ struct BrandMark: View {
 
     func done(_ s: Step) -> Bool {
         switch s {
-        case .language: return myLang != remoteLang
+        case .language: return translationLang(myLang) != translationLang(remoteLang)
         case .models: return asrOK && mtOK
         case .mic: return micOK
         case .screen: return screenOK
@@ -120,13 +120,6 @@ struct BrandMark: View {
         }
     }
 
-    /// From the menu: get speech models for a newly picked language in the background.
-    static func ensureModelsQuietly() async {
-        for l in [Prefs.shared.remoteLang, Prefs.shared.myLang] {
-            try? await StreamTranscriber.ensureAssets(Locale(identifier: l))
-        }
-    }
-
     func requestMic() async {
         micOK = await AVCaptureDevice.requestAccess(for: .audio)
         if !micOK { openPrivacy("Privacy_Microphone") }
@@ -154,7 +147,7 @@ struct BrandMark: View {
         let voice = Voice(language: remoteLang, name: nil, rate: 1.0)
         let bufs = await voice.render(sample)
         guard let first = bufs.first else { testError = L("没有可用的\(remote.plain)语音", "No \(remote.plain) voice is available"); return }
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hushpiece-test-\(UUID().uuidString).caf")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("talkin-test-\(UUID().uuidString).caf")
         do {
             let f = try AVAudioFile(forWriting: url, settings: first.format.settings)
             for b in bufs { try f.write(from: b) }
@@ -170,7 +163,7 @@ struct BrandMark: View {
             try FileSource.stream(url, realtime: false) { asr.feed($0) }
             await asr.finish()
         } catch { testError = L("识别失败：", "Recognition failed: ") + error.localizedDescription; return }
-        lock.lock(); let text = heard.joined(separator: " "); lock.unlock()
+        let text = lock.withLock { heard.joined(separator: " ") }
         guard !text.isEmpty else { testError = L("没有识别出内容，请先完成第 2 步下载模型", "Nothing was recognised. Finish step 2 (download models) first"); return }
         testHeard = text
         do {
@@ -195,6 +188,7 @@ struct BrandMark: View {
     /// button works in all of them.
     struct MeetingApp: Hashable { let id: String; let name: String; let how: String }
     static let meetingApps: [MeetingApp] = [
+        MeetingApp(id: "chrome", name: "Chrome / OmeTV", how: L("Chrome → 设置 → 隐私和安全 → 网站设置 → 麦克风。选择虚拟麦克风，刷新通话页面；扬声器保持耳机。", "Chrome → Settings → Privacy and security → Site settings → Microphone. Select the virtual microphone and reload the call page. Keep headphones as output.")),
         MeetingApp(id: "zoom", name: "Zoom", how: L("zoom.us → 设置 → 音频 → 麦克风", "zoom.us → Settings → Audio → Microphone")),
         MeetingApp(id: "teams", name: "Teams", how: L("设置 → 设备 → 麦克风", "Settings → Devices → Microphone")),
         MeetingApp(id: "meet", name: "Google Meet", how: L("会议中点 ⋮ → 设置 → 音频 → 麦克风", "In a call: ⋮ → Settings → Audio → Microphone")),
@@ -246,8 +240,8 @@ struct OnboardingView: View {
             HStack(spacing: 10) {
                 BrandMark(size: 40)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(L("耳语同传", "Hushpiece")).font(.system(size: 15, weight: .semibold))
-                    Text(L("Hushpiece", "耳语同传")).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(L("Talkin", "Talkin")).font(.system(size: 15, weight: .semibold))
+                    Text(L("本机双向同传", "On-device interpreting")).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
             }
             .padding(.bottom, 18).padding(.top, 30)
@@ -290,7 +284,7 @@ struct OnboardingView: View {
     @ViewBuilder private var content: some View {
         switch m.step {
         case .language:
-            page(L("你和谁开会？", "Who are you meeting?"), L("选你说的语言和对方说的语言。字幕显示成你的语言；你说的话会翻成对方的语言。", "Pick the language you speak and the language they speak. Subtitles appear in yours; what you say is translated into theirs.")) {
+            page(L("你和对方说什么语言？", "Which languages do you speak?"), L("字幕显示成你的语言，译文用对方的语言播报。通话中点击字幕窗顶部的语言即可切换。", "Subtitles appear in your language; translations are spoken in theirs. Click the languages on the caption panel to switch during a call.")) {
                 Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 14) {
                     GridRow {
                         Text(L("我说", "I speak")).foregroundStyle(.secondary)
@@ -301,7 +295,7 @@ struct OnboardingView: View {
                         Picker("", selection: $m.remoteLang) { ForEach(Lang.all) { Text($0.name).tag($0.id) } }.labelsHidden().frame(width: 220)
                     }
                 }
-                if m.myLang == m.remoteLang {
+                if translationLang(m.myLang) == translationLang(m.remoteLang) {
                     note(L("两边选了同一种语言", "Both sides are set to the same language"), warn: true)
                 }
             }
@@ -321,23 +315,23 @@ struct OnboardingView: View {
                 if !m.micOK { Button(L("允许使用麦克风", "Allow Microphone")) { Task { await m.requestMic() } }.controlSize(.large).buttonStyle(.borderedProminent) }
             }
         case .screen:
-            page(L("允许听到对方的声音", "Let it hear the other side"), L("macOS 把“听系统声音”归在“屏幕与系统录音”权限里。耳语同传只取声音、不看画面，也不保存音频。", "macOS files \"hearing system audio\" under Screen & System Audio Recording. Hushpiece uses the audio only: it never looks at the screen and never saves audio.")) {
+            page(L("允许听到对方的声音", "Let it hear the other side"), L("macOS 把“听系统声音”归在“屏幕与系统录音”权限里。Talkin只取声音、不看画面，也不保存音频。", "macOS files \"hearing system audio\" under Screen & System Audio Recording. Talkin uses the audio only: it never looks at the screen and never saves audio.")) {
                 status(m.screenOK, m.screenOK ? L("已允许", "Allowed") : L("还没有允许", "Not allowed yet"))
                 if !m.screenOK {
                     Button(L("打开授权", "Grant Access")) { m.requestScreen() }.controlSize(.large).buttonStyle(.borderedProminent)
-                    if m.screenAsked { note(L("在系统设置里打开“耳语同传”的开关后，需要退出并重新打开耳语同传才生效。", "After switching Hushpiece on in System Settings, quit and reopen Hushpiece for it to take effect.")) }
+                    if m.screenAsked { note(L("在系统设置里打开“Talkin”的开关后，需要退出并重新打开Talkin才生效。", "After switching Talkin on in System Settings, quit and reopen Talkin for it to take effect.")) }
                 }
-                note(L("同传时菜单栏会出现紫色的录制图标，这是正常的。不要点它的“停止”；万一点了，耳语同传会在 1 秒内自动重新连上。", "While interpreting, a purple recording icon shows in the menu bar; that's normal. Don't click its Stop. If you do, Hushpiece reconnects within a second."))
+                note(L("同传时菜单栏会出现紫色的录制图标，这是正常的。不要点它的“停止”；万一点了，Talkin会在 1 秒内自动重新连上。", "While interpreting, a purple recording icon shows in the menu bar; that's normal. Don't click its Stop. If you do, Talkin reconnects within a second."))
             }
         case .virtualMic:
-            page(L("让对方听到你的译文", "Let them hear your translation"), L("把你说的\(m.mine.plain)翻成\(m.remote.plain)后念出来，需要一个“虚拟麦克风”，会议软件从这里收你的声音。", "To speak your \(m.mine.plain) to them in \(m.remote.plain), Hushpiece needs a \"virtual microphone\" for the meeting app to listen to.")) {
+            page(L("让对方听到你的译文", "Let them hear your translation"), L("把你说的\(m.mine.plain)翻成\(m.remote.plain)后念出来，需要一个“虚拟麦克风”，会议软件从这里收你的声音。", "To speak your \(m.mine.plain) to them in \(m.remote.plain), Talkin needs a \"virtual microphone\" for the meeting app to listen to.")) {
                 if let vm = m.virtualMic {
                     status(true, L("已找到虚拟麦克风：", "Virtual microphone found: ") + vm)
                 } else {
 #if APPSTORE
                     // App Store build: no third-party driver recommendations (guideline 2.4.5).
                     status(false, L("没有找到虚拟音频设备", "No virtual audio device found"))
-                    note(L("如果你的 Mac 上已经有虚拟音频设备，耳语同传会自动使用它。没有也没关系：字幕照常显示，你的\(m.remote.plain)译文显示在字幕窗右侧，可以自己念，或复制到会议的聊天框。", "If your Mac already has a virtual audio device, Hushpiece uses it automatically. Without one, subtitles still work and your \(m.remote.plain) translation appears on the right of the panel to read out or paste into the chat."))
+                    note(L("如果你的 Mac 上已经有虚拟音频设备，Talkin会自动使用它。没有也没关系：字幕照常显示，你的\(m.remote.plain)译文显示在字幕窗右侧，可以自己念，或复制到会议的聊天框。", "If your Mac already has a virtual audio device, Talkin uses it automatically. Without one, subtitles still work and your \(m.remote.plain) translation appears on the right of the panel to read out or paste into the chat."))
 #else
                     status(false, L("还没有虚拟麦克风", "No virtual microphone yet"))
                     note(L("在终端运行下面的命令安装免费的 BlackHole（需要输入开机密码）。如果装完仍没显示，重启一次电脑即可。", "Run this in Terminal to install the free BlackHole (asks for your login password). If it still doesn't show up afterwards, restart the Mac once."))
@@ -372,7 +366,7 @@ struct OnboardingView: View {
                 } else {
                     status(true, L("\(m.listeners.joined(separator: "、")) 正在使用 \(m.virtualMic ?? "")", "\(m.listeners.joined(separator: ", ")) is using \(m.virtualMic ?? "")"))
                 }
-                note(L("会后不用改回来：下次开会直接开始同传即可。不开同传时对方听不到你，记得开会前先点“开始同传”。", "No need to switch back afterwards: just start interpreting at your next meeting. While Hushpiece isn't interpreting, they can't hear you, so start it before the meeting."))
+                note(L("会后不用改回来：下次开会直接开始同传即可。不开同传时对方听不到你，记得开会前先点“开始同传”。", "No need to switch back afterwards: just start interpreting at your next meeting. While Talkin isn't interpreting, they can't hear you, so start it before the meeting."))
             }
         }
     }

@@ -10,7 +10,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     /// false when the stream dies (menu-bar stop, daemon hiccup), true again once reconnected.
     var onConnected: ((Bool) -> Void)?
     private var stream: SCStream?
-    private let queue = DispatchQueue(label: "hushpiece.sysaudio", qos: .userInteractive)
+    private let queue = DispatchQueue(label: "talkin.sysaudio", qos: .userInteractive)
     private(set) var description_ = "system audio"
     private var appName: String?
     private var stopping = false
@@ -20,7 +20,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         self.appName = appName
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         guard let display = content.displays.first else {
-            throw NSError(domain: "hushpiece", code: 2, userInfo: [NSLocalizedDescriptionKey: "no display for ScreenCaptureKit"])
+            throw NSError(domain: "talkin", code: 2, userInfo: [NSLocalizedDescriptionKey: "no display for ScreenCaptureKit"])
         }
         let filter: SCContentFilter
         if let appName {
@@ -28,7 +28,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
                 $0.applicationName.localizedCaseInsensitiveContains(appName) || $0.bundleIdentifier.localizedCaseInsensitiveContains(appName)
             }
             guard !apps.isEmpty else {
-                throw NSError(domain: "hushpiece", code: 3, userInfo: [NSLocalizedDescriptionKey: "no running app matches '\(appName)'"])
+                throw NSError(domain: "talkin", code: 3, userInfo: [NSLocalizedDescriptionKey: "no running app matches '\(appName)'"])
             }
             filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])
             description_ = "audio of " + apps.map(\.applicationName).joined(separator: ", ")
@@ -74,7 +74,7 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     func simulateInterruption() async {
         guard let s = stream else { return }
         try? await s.stopCapture()
-        stream(s, didStopWithError: NSError(domain: "hushpiece.test", code: -3817,
+        stream(s, didStopWithError: NSError(domain: "talkin.test", code: -3817,
                                             userInfo: [NSLocalizedDescriptionKey: "simulated user stop"]))
     }
 
@@ -128,7 +128,7 @@ final class MicCapture {
         if let device { try input.auAudioUnit.setDeviceID(device.id) }
         let fmt = input.outputFormat(forBus: 0)
         guard fmt.sampleRate > 0 else {
-            throw NSError(domain: "hushpiece", code: 4, userInfo: [NSLocalizedDescriptionKey: "microphone unavailable (permission denied?)"])
+            throw NSError(domain: "talkin", code: 4, userInfo: [NSLocalizedDescriptionKey: "microphone unavailable (permission denied?)"])
         }
         input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buf, _ in self?.onBuffer?(buf) }
         engine.prepare()
@@ -153,7 +153,11 @@ final class CallOutput {
     private var ttsConverters: [String: AVAudioConverter] = [:]
     private let lock = NSLock()
     private var micQueuedFrames: Int64 = 0
-    private(set) var speaking = false
+    private var playing = false
+    private(set) var speaking: Bool {
+        get { lock.withLock { playing } }
+        set { lock.withLock { playing = newValue } }
+    }
 
     init(device: AudioDevice) throws {
         deviceName = device.name
@@ -182,25 +186,31 @@ final class CallOutput {
     }
 
     /// Plays TTS buffers into the call; returns when playback finishes.
-    func play(_ buffers: [AVAudioPCMBuffer]) async {
+    @MainActor func play(_ buffers: [AVAudioPCMBuffer]) async {
         let converted = buffers.compactMap { b -> AVAudioPCMBuffer? in
             let key = b.format.description
             var c = ttsConverters[key]
             defer { ttsConverters[key] = c }
             return convert(b, cache: &c)
         }
-        guard !converted.isEmpty else { return }
+        guard !converted.isEmpty, !Task.isCancelled else { return }
         speaking = true
         mic.volume = duckVolume
-        for (i, b) in converted.enumerated() {
-            if i == converted.count - 1 {
-                _ = await tts.scheduleBuffer(b, completionCallbackType: .dataPlayedBack)
-            } else {
-                tts.scheduleBuffer(b, completionHandler: nil)
-            }
+        await withCheckedContinuation { (completion: CheckedContinuation<Void, Never>) in
+            for buffer in converted.dropLast() { tts.scheduleBuffer(buffer, completionHandler: nil) }
+            tts.scheduleBuffer(converted[converted.count - 1], completionCallbackType: .dataPlayedBack) { _ in completion.resume() }
         }
+        guard !Task.isCancelled else { return }
         mic.volume = micVolume
         speaking = false
+    }
+
+    @MainActor func interrupt() {
+        guard speaking else { return }
+        tts.stop()
+        mic.volume = micVolume
+        speaking = false
+        if engine.isRunning { tts.play() }
     }
 
     func stop() { engine.stop() }

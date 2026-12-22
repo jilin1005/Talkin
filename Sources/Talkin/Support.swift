@@ -4,20 +4,14 @@ import Foundation
 
 enum Paths {
     static let root: URL = {
-        // HUSHPIECE_HOME lets tests run against a scratch directory instead of the user's records.
-        if let home = ProcessInfo.processInfo.environment["HUSHPIECE_HOME"], !home.isEmpty {
+        // TALKIN_HOME lets tests run against a scratch directory instead of the user's records.
+        if let home = ProcessInfo.processInfo.environment["TALKIN_HOME"], !home.isEmpty {
             let url = URL(fileURLWithPath: home, isDirectory: true)
             try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
             return url
         }
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let url = base.appendingPathComponent("Hushpiece", isDirectory: true)
-        // Carry over transcripts from the CallTrans prototype.
-        let old = base.appendingPathComponent("CallTrans", isDirectory: true)
-        if !FileManager.default.fileExists(atPath: url.path), FileManager.default.fileExists(atPath: old.path) {
-            try? FileManager.default.moveItem(at: old, to: url)
-            try? FileManager.default.removeItem(at: url.appendingPathComponent("status.json"))
-        }
+        let url = base.appendingPathComponent("Talkin", isDirectory: true)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }()
@@ -26,7 +20,7 @@ enum Paths {
     static let control: URL = sub("control")
     static let status = root.appendingPathComponent("status.json")
     static let appLock = root.appendingPathComponent("app.pid")
-    static let log = root.appendingPathComponent("hushpiece.log")
+    static let log = root.appendingPathComponent("talkin.log")
 
     private static func sub(_ name: String) -> URL {
         let url = root.appendingPathComponent(name, isDirectory: true)
@@ -38,7 +32,7 @@ enum Paths {
 // MARK: - Logging (stderr + file, so the GUI-launched app is debuggable)
 
 enum Log {
-    private static let queue = DispatchQueue(label: "hushpiece.log")
+    private static let queue = DispatchQueue(label: "talkin.log")
     private static let fmt: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm:ss.SSS"
@@ -102,7 +96,7 @@ struct Entry: Codable {
 final class SessionLog {
     let url: URL
     let id: String
-    private let queue = DispatchQueue(label: "hushpiece.session")
+    private let queue = DispatchQueue(label: "talkin.session")
     private let enc: JSONEncoder = {
         let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601; return e
     }()
@@ -149,7 +143,7 @@ final class SessionLog {
     }
 }
 
-// MARK: - Live status file (read by `hushpiece status` and the MCP server)
+// MARK: - Live status file (read by `talkin status` and the MCP server)
 
 struct Status: Codable {
     var pid: Int32
@@ -165,6 +159,9 @@ struct Status: Codable {
     var lastRemote: String?
     var lastMe: String?
     var errors: [String]
+    var remoteLanguage: String?
+    var myLanguage: String?
+    var languageError: String?
 
     static func read() -> Status? {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601
@@ -206,7 +203,7 @@ enum AppInstance {
 
 struct ControlRequest: Codable {
     var cmd: String              // "start" | "stop" | "show" | "quit"
-    var args: [String] = []      // CLI flags for "start" (same as `hushpiece run`)
+    var args: [String] = []      // CLI flags for "start" (same as `talkin run`)
 }
 
 enum Control {
@@ -279,10 +276,10 @@ struct Lang: Hashable, Identifiable {
 // MARK: - Interface language
 
 /// The app speaks Chinese to Chinese-language Macs and English to everyone else, unless the user
-/// picked one in Settings. HUSHPIECE_UILANG=zh|en overrides both (tests, screenshots).
+/// picked one in Settings. TALKIN_UILANG=zh|en overrides both (tests, screenshots).
 enum UILang {
     static let isZh: Bool = {
-        switch ProcessInfo.processInfo.environment["HUSHPIECE_UILANG"] ?? Prefs.shared.uiLanguage {
+        switch ProcessInfo.processInfo.environment["TALKIN_UILANG"] ?? Prefs.shared.uiLanguage {
         case "zh": return true
         case "en": return false
         default: return Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
@@ -298,11 +295,11 @@ enum UILang {
 final class Prefs {
     static let shared = Prefs()
     /// Inside the app bundle (Finder launch, or the CLI symlinked to the bundle's binary) the
-    /// standard defaults *are* app.hushpiece.Hushpiece — and AppKit's window-frame autosave
+    /// standard defaults *are* com.jilin1005.Talkin — and AppKit's window-frame autosave
     /// writes there too. A suite named after our own bundle ID is the one thing NSUserDefaults
     /// refuses to honour, so only use the suite when running unbundled (swift run / tests).
-    private let d: UserDefaults = Bundle.main.bundleIdentifier == "app.hushpiece.Hushpiece"
-        ? .standard : (UserDefaults(suiteName: "app.hushpiece.Hushpiece") ?? .standard)
+    private let d: UserDefaults = Bundle.main.bundleIdentifier == "com.jilin1005.Talkin"
+        ? .standard : (UserDefaults(suiteName: "com.jilin1005.Talkin") ?? .standard)
 
     var myLang: String { get { d.string(forKey: "myLang") ?? Lang.defaultMine } set { d.set(newValue, forKey: "myLang") } }
     var remoteLang: String { get { d.string(forKey: "remoteLang") ?? Lang.defaultRemote } set { d.set(newValue, forKey: "remoteLang") } }
@@ -311,9 +308,10 @@ final class Prefs {
     var remoteApp: String? { get { d.string(forKey: "remoteApp") } set { d.set(newValue, forKey: "remoteApp") } }
     var micName: String? { get { d.string(forKey: "micName") } set { d.set(newValue, forKey: "micName") } }
     var outputName: String? { get { d.string(forKey: "outputName") } set { d.set(newValue, forKey: "outputName") } }
-    var voiceName: String? { get { d.string(forKey: "voiceName") } set { d.set(newValue, forKey: "voiceName") } }
+    func voiceID(for language: String) -> String? { d.string(forKey: "voice.\(language)") }
+    func setVoiceID(_ identifier: String?, for language: String) { d.set(identifier, forKey: "voice.\(language)") }
     var rate: Double { get { d.object(forKey: "rate") as? Double ?? 1.0 } set { d.set(newValue, forKey: "rate") } }
-    var passthrough: Bool { get { d.object(forKey: "passthrough") as? Bool ?? true } set { d.set(newValue, forKey: "passthrough") } }
+    var passthrough: Bool { get { d.bool(forKey: "passthrough") } set { d.set(newValue, forKey: "passthrough") } }
     /// "auto" (on unless headphones are the output), "on", "off"
     var echoGuard: String { get { d.string(forKey: "echoGuard") ?? "auto" } set { d.set(newValue, forKey: "echoGuard") } }
     var translateMe: Bool { get { d.object(forKey: "translateMe") as? Bool ?? true } set { d.set(newValue, forKey: "translateMe") } }

@@ -7,10 +7,10 @@
 #   5. MCP: initialize / tools/list / tools/call
 set -uo pipefail
 # Default to the bare command on $PATH so launching works the way the user runs it.
-B=${HUSHPIECE:-hushpiece}
+B=${TALKIN:-talkin}
 T=$(mktemp -d)
 # Keep test sessions out of the user's real meeting records.
-export HUSHPIECE_HOME=$T/home
+export TALKIN_HOME=$T/home
 pass=0; fail=0
 ok()  { echo "  ✅ $1"; pass=$((pass+1)); }
 bad() { echo "  ❌ $1"; fail=$((fail+1)); }
