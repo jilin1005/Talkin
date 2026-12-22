@@ -4,6 +4,21 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 
 基于 [zhitongblog / Hushpiece（耳语同传）](https://github.com/zhitongblog/hushpiece/tree/v1.1.0) 二次开发。感谢原作者 xiangdong li 提供的本地同传、音频路由和字幕实现。Talkin 独立维护，沿用 [MIT 许可证](LICENSE)，不是原作官方版本。
 
+## 安装
+
+适用于 Apple 芯片 Mac，macOS 26 或更高版本。**当前提供源码安装，不提供已通过 Apple 公证的双击安装包。** 旧版 `Talkin-0.1.0-arm64.zip` 是临时签名的测试包，如果系统提示无法验证，请勿关闭安全检查，改用下面的方式。
+
+1. 首次使用开发工具，在「终端」运行 `xcode-select --install`，等待安装完成。如果已有支持 macOS 26 SDK 的命令行工具或 Xcode，可跳过。不需要 Homebrew 或付费开发者账号。
+2. 确认信任本仓库后，在「终端」粘贴下面这一行，等待编译完成：
+
+```sh
+(cd "$(mktemp -d)" && git clone --depth 1 --branch v0.1.1 https://github.com/jilin1005/Talkin.git && zsh Talkin/scripts/install.sh && open "$HOME/Applications/Talkin.app")
+```
+
+也可以[下载 v0.1.1 源码 ZIP](https://github.com/jilin1005/Talkin/archive/refs/tags/v0.1.1.zip)，解压后在该文件夹的终端运行 `zsh scripts/install.sh`。安装脚本只在本机编译、检查本地签名并复制应用，不会更改系统安全设置。升级前先退出 Talkin，将原来的 `Talkin.app` 移到废纸篓；设置和会话记录不在应用包内。
+
+安装后在访达按 `⌘⇧G`，输入 `~/Applications`，打开 Talkin。它在屏幕右上角的菜单栏运行。首次下载语言模型需要网络，麦克风和系统录音的授权提示属于正常现象。识别、翻译和合成使用 Apple 本机框架，无需 API Key。
+
 ## 相比原版的变化
 
 - **减少静音刷屏**：使用 Apple SpeechDetector 检测人声。对「あ、啊、嗯、uh」等短时间连续重复的语气词去重，不直接屏蔽单字回答。
@@ -11,21 +26,6 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 - **精简音色**：过滤 Wobble 等趣味音色和老式合成音，优先使用已安装的高质量声音。按语言记住音色 ID，试听和实际播报共用同一套选择逻辑。选择后下一句生效。
 - **默认只送译文**：不混入自己的原声。需要混合输出时，在「设置 → 语言与声音」开启原声，下次开始时生效。
 - **字幕窗快捷操作**：可直接开始同传，点橡皮擦清空已显示的字幕和输入框。清屏不会删除本地会话记录。
-
-## 安装
-
-需要 Apple Silicon Mac、macOS 26 或更新版本。模型首次下载需要网络。语音识别、翻译和合成使用 Apple 本机框架，无需 API Key。
-
-从 [GitHub Releases](https://github.com/jilin1005/Talkin/releases/latest) 下载应用压缩包。当前构建使用本地临时签名，未经过 Apple 公证，macOS 可能阻止打开。推荐从源码构建，需要支持 macOS 26 SDK 的 Xcode 或 Command Line Tools：
-
-```sh
-git clone https://github.com/jilin1005/Talkin.git
-cd Talkin
-scripts/build-app.sh
-open dist/Talkin.app
-```
-
-将 `dist/Talkin.app` 拖到「应用程序」即可。也可以运行 `scripts/install.sh` 安装到 `/Applications` 并建立 `talkin` 命令链接。Talkin 与 Hushpiece 的应用标识、设置和记录目录相互独立。
 
 ## 使用 Chrome / OmeTV
 
@@ -43,7 +43,10 @@ open dist/Talkin.app
 
 ## 命令行与验证
 
+安装脚本不修改 `PATH`。如需在当前终端中使用命令行：
+
 ```sh
+export PATH="$HOME/Applications/Talkin.app/Contents/MacOS:$PATH"
 talkin doctor
 talkin langs
 talkin start --remote-lang en-US --my-lang zh-CN --app Chrome
@@ -55,3 +58,9 @@ talkin stop
 `switch` 提交切换请求；用 `status` 中的 `remoteLanguage`、`myLanguage` 和 `languageError` 确认结果。运行 `talkin --help` 查看文件转录、TTS、导出和 MCP 等命令。
 
 构建后运行 `scripts/check-talkin.sh`。需要 `ffmpeg` 以及英、中、日语模型。脚本使用合成音频和独立临时目录，检查静音、噪声、短回答、音色过滤和会话内切换；不读取真实麦克风，不向虚拟麦克风播音。实际通话中的噪声、延迟和音质仍取决于设备和环境。
+
+## 维护者：分发应用包
+
+本地 `scripts/build-app.sh` 生成的临时签名应用只用于开发。向其他 Mac 分发二进制文件时，需要 [Developer ID Application 证书和 Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)。在钥匙串配置签名身份，通过 `xcrun notarytool store-credentials` 交互式保存公证凭据。将 `SIGN_IDENTITY` 设为完整的签名身份名称、`NOTARY_PROFILE` 设为钥匙串配置名称，然后运行 `scripts/notarize.sh`。
+
+脚本会将签名应用提交给 Apple，获批后附加公证票据，重新打包并解压核验。仅在签名、票据、分发策略与 Gatekeeper 检查全部通过后，才输出 `dist/Talkin-<版本>-macOS.zip` 和校验文件，脚本不会自动上传到 GitHub。

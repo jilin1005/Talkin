@@ -3,8 +3,9 @@
 #   scripts/build-app.sh            → dist/Talkin.app
 set -euo pipefail
 cd "$(dirname "$0")/.."
+if [[ ${1:-} == --install ]]; then exec zsh scripts/install.sh; fi
 VERSION=$(grep -m1 'let version' Sources/Talkin/Main.swift | sed -E 's/.*"(.*)".*/\1/')
-BUILD=$(git rev-list --count HEAD 2>/dev/null || echo 1)
+BUILD=${BUILD_NUMBER:-19}
 swift build -c release
 APP=dist/Talkin.app
 rm -rf "$APP"
@@ -55,14 +56,11 @@ cat > dist/entitlements.plist <<'ENT'
 ENT
 cp LICENSE "$APP/Contents/Resources/LICENSE"
 IDENTITY=${SIGN_IDENTITY:--}
-codesign --force --options runtime --entitlements dist/entitlements.plist -s "$IDENTITY" "$APP"
-codesign --verify --strict "$APP" && echo "built $APP ($VERSION build $BUILD), signed by: ${IDENTITY:-ad-hoc}"
-
-if [[ "${1:-}" == "--install" ]]; then
-  pkill -f "/Applications/Talkin.app/Contents/MacOS/talkin" 2>/dev/null || true
-  rm -rf /Applications/Talkin.app
-  cp -R "$APP" /Applications/Talkin.app
-  BIN="$(brew --prefix 2>/dev/null || echo /usr/local)/bin"
-  ln -sf /Applications/Talkin.app/Contents/MacOS/talkin "$BIN/talkin"
-  echo "installed /Applications/Talkin.app; $BIN/talkin -> app"
+sign_args=(--force --options runtime --entitlements dist/entitlements.plist -s "$IDENTITY")
+if [[ $IDENTITY != - ]]; then sign_args+=(--timestamp); fi
+codesign "${sign_args[@]}" "$APP"
+codesign --verify --strict "$APP"
+echo "Built $APP ($VERSION build $BUILD)"
+if [[ $IDENTITY == - ]]; then
+  echo 'Local build only. Use scripts/notarize.sh for distribution.'
 fi
