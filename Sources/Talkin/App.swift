@@ -28,6 +28,7 @@ import SwiftUI
         syncLanguages()
         model.onLanguages = { [weak self] remote, mine in self?.pickLanguages(remote: remote, mine: mine) }
         model.onStart = { [weak self] in self?.startFromSettings() }
+        model.onRelaunch = { [weak self] in self?.relaunch() }
         model.onType = { [weak self] t in self?.engine?.typed(t) }
         model.onStop = { [weak self] in self?.stopSession() }
         model.onHide = { [weak self] in self?.panel.orderOut(nil) }
@@ -55,13 +56,20 @@ import SwiftUI
 
     func startSession(_ cfg: RunConfig) {
         guard engine == nil, !stopping else { return }
+        if cfg.remoteFile == nil && !CGPreflightScreenCaptureAccess() {
+            model.captureFailure = .permission
+            Log.info("Screen capture permission unavailable; no capture started")
+            if cfg.overlay { showPanel() }
+            if quitWhenSessionEnds && !cfg.overlay { quit() }
+            return
+        }
         let e = Engine(cfg, model: model)
         engine = e
         model.starting = true
         if cfg.overlay { showPanel() }
         Task {
             await e.start()
-            model.starting = false
+            if engine === e { model.starting = false }
         }
     }
 
@@ -171,7 +179,7 @@ import SwiftUI
         iconPhase = pulse ? (iconPhase + 1) % MenuBarIcon.frames.count : 0
         let icon = engine == nil ? MenuBarIcon.idle : MenuBarIcon.frames[iconPhase]
         if statusItem.button?.image !== icon { statusItem.button?.image = icon }
-        let warn = engine != nil && (!model.captureConnected || !model.banner.isEmpty)
+        let warn = model.captureFailure != nil || !model.banner.isEmpty
         statusItem.button?.title = warn ? " !" : ""
     }
 

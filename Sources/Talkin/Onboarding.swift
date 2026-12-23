@@ -50,6 +50,7 @@ struct BrandMark: View {
     private var timer: Timer?
 
     init() {
+        screenOK = CGPreflightScreenCaptureAccess()
         Task { await refresh() }
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
             Task { @MainActor in await self?.refreshLive() }
@@ -83,7 +84,6 @@ struct BrandMark: View {
 
     func refreshLive() async {
         micOK = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
-        screenOK = CGPreflightScreenCaptureAccess()
         let vm = Devices.blackHole()
         virtualMic = vm?.name
         listeners = vm.map(Devices.listeners(of:)) ?? []
@@ -119,8 +119,8 @@ struct BrandMark: View {
     }
 
     func requestScreen() {
+        screenOK = ScreenAccess.request()
         screenAsked = true
-        if !CGRequestScreenCaptureAccess() { openPrivacy("Privacy_ScreenCapture") }
     }
 
     func openPrivacy(_ anchor: String) {
@@ -216,6 +216,9 @@ struct OnboardingView: View {
             }
         }
         .frame(width: 760, height: 520)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            m.screenOK = CGPreflightScreenCaptureAccess()
+        }
         .translationTask(m.c1) { session in
             var err: Error?
             do { try await session.prepareTranslation() } catch { err = error }
@@ -311,10 +314,13 @@ struct OnboardingView: View {
             page(L("允许听到对方的声音", "Let it hear the other side"), L("macOS 把“听系统声音”归在“屏幕与系统录音”权限里。Talkin只取声音、不看画面，也不保存音频。", "macOS files \"hearing system audio\" under Screen & System Audio Recording. Talkin uses the audio only: it never looks at the screen and never saves audio.")) {
                 status(m.screenOK, m.screenOK ? L("已允许", "Allowed") : L("还没有允许", "Not allowed yet"))
                 if !m.screenOK {
-                    Button(L("打开授权", "Grant Access")) { m.requestScreen() }.controlSize(.large).buttonStyle(.borderedProminent)
+                    HStack {
+                        Button(L("打开授权", "Grant Access")) { m.requestScreen() }.controlSize(.large).buttonStyle(.borderedProminent)
+                        if m.screenAsked { Button(L("重新打开 Talkin", "Reopen Talkin")) { AppController.shared?.relaunch() } }
+                    }
                     if m.screenAsked { note(L("在系统设置里打开“Talkin”的开关后，需要退出并重新打开Talkin才生效。", "After switching Talkin on in System Settings, quit and reopen Talkin for it to take effect.")) }
                 }
-                note(L("同传时菜单栏会出现紫色的录制图标，这是正常的。不要点它的“停止”；万一点了，Talkin会在 1 秒内自动重新连上。", "While interpreting, a purple recording icon shows in the menu bar; that's normal. Don't click its Stop. If you do, Talkin reconnects within a second."))
+                note(L("如果升级后开关已打开但仍未生效，请确认授权的是当前安装的 Talkin，重新打开应用后再开始。点击系统录制图标中的“停止”会结束同传。", "If access is still unavailable after an update, check the installed copy and reopen Talkin. Stopping capture in the system menu ends the session."))
             }
         case .virtualMic:
             page(L("让对方听到你的译文", "Let them hear your translation"), L("把你说的\(m.mine.plain)翻成\(m.remote.plain)后念出来，需要一个“虚拟麦克风”，会议软件从这里收你的声音。", "To speak your \(m.mine.plain) to them in \(m.remote.plain), Talkin needs a \"virtual microphone\" for the meeting app to listen to.")) {

@@ -278,37 +278,24 @@ final class Engine {
             if rms(b) > 0.008 { self.gateLock.lock(); self.lastRemoteLoud = Date(); self.gateLock.unlock() }
             self.current.remoteASR.feed(b)
         }
-        sys.onConnected = { [weak self] ok in
-            Task { @MainActor in
-                guard let self else { return }
-                self.model.captureConnected = ok
-                // Once we hear them again, drop the "can't capture" warnings from the start.
-                if ok {
-                    self.model.banner = self.model.banner.split(separator: "\n")
-                        .filter { !$0.contains(L("屏幕锁定", "screen is locked")) && !$0.contains(L("无法采集系统声音", "Can't capture system audio")) }
-                        .joined(separator: "\n")
-                    self.update { $0.errors.removeAll { $0.contains(L("屏幕锁定", "screen is locked")) || $0.contains(L("无法采集系统声音", "Can't capture system audio")) } }
-                    let d = self.sys.description_; self.update { $0.remoteSource = d }
-                    self.model.source = d == "all system audio" ? L("全部系统声音", "all system audio") : d.replacingOccurrences(of: "audio of ", with: "")
-                }
+        sys.onConnection = { [weak self] failure in
+            guard let self, !self.stopping else { return }
+            self.model.captureFailure = failure
+            if let failure {
+                if failure != .temporary { self.model.onStop?() }
+            } else {
+                let source = self.sys.description_
+                self.update { $0.remoteSource = source }
+                self.model.source = source == "all system audio" ? L("全部系统声音", "All system audio") : source.replacingOccurrences(of: "audio of ", with: "")
             }
         }
         if let f = cfg.remoteFile {
             update { $0.remoteSource = "file " + (f as NSString).lastPathComponent }
             playFile(f, after: 2) { [weak self] b in self?.sys.onBuffer?(b) }
-        } else { do {
-            try await sys.start(appName: cfg.remoteApp)
-            let d = sys.description_; update { $0.remoteSource = d }
-        } catch {
-            // No display = the screen is locked: ScreenCaptureKit has nothing to attach to until
-            // the user unlocks. Anything else is almost always the missing permission.
-            if (error as NSError).code == 2, (error as NSError).domain == "talkin" {
-                fail(L("屏幕锁定时听不到对方的声音，解锁后自动恢复", "Can't hear the other side while the screen is locked; resumes after you unlock"))
-            } else {
-                fail(L("无法采集系统声音（需要“屏幕与系统录音”权限）：", "Can't capture system audio (needs Screen & System Audio Recording permission): ") + error.localizedDescription)
-            }
-            sys.retryInBackground(appName: cfg.remoteApp)
-        } }
+        } else {
+            await sys.start(appName: cfg.remoteApp)
+            if let failure = model.captureFailure, failure != .temporary { return }
+        }
 
         guard !stopping else { await sys.stop(); return }
         // My audio.

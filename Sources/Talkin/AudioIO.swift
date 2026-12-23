@@ -5,20 +5,66 @@ import ScreenCaptureKit
 
 // MARK: - What the other side says: system audio via ScreenCaptureKit
 
+enum CaptureFailure: Equatable {
+    case permission, userStopped, temporary, unavailable
+
+    static func classify(_ error: Error) -> Self {
+        let failure = error as NSError
+        if failure.domain == "talkin", failure.code == 2 { return .temporary }
+        guard failure.domain == SCStreamErrorDomain else { return .unavailable }
+        switch SCStreamError.Code(rawValue: failure.code) {
+        case .userDeclined, .missingEntitlements: return .permission
+        case .userStopped: return .userStopped
+        case .failedApplicationConnectionInvalid, .failedApplicationConnectionInterrupted, .noDisplayList, .internalError: return .temporary
+        default: return .unavailable
+        }
+    }
+
+    func retryDelay(after attempt: Int) -> Duration? {
+        guard self == .temporary, (0..<3).contains(attempt) else { return nil }
+        return .seconds(1 << attempt)
+    }
+}
+
 final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
-    /// false when the stream dies (menu-bar stop, daemon hiccup), true again once reconnected.
-    var onConnected: ((Bool) -> Void)?
-    private var stream: SCStream?
+    @MainActor var onConnection: ((CaptureFailure?) -> Void)?
+    @MainActor private var stream: SCStream?
+    @MainActor private var recovery: Task<Void, Never>?
     private let queue = DispatchQueue(label: "talkin.sysaudio", qos: .userInteractive)
     private(set) var description_ = "system audio"
-    private var appName: String?
-    private var stopping = false
+    @MainActor private var appName: String?
+    @MainActor private var stopping = false
+    private let hasAccess: () -> Bool
+
+    init(hasAccess: @escaping () -> Bool = CGPreflightScreenCaptureAccess) {
+        self.hasAccess = hasAccess
+        super.init()
+    }
 
     /// - Parameter appName: if set, only capture audio from apps whose name contains it (e.g. "WeChat").
-    func start(appName: String?) async throws {
+    @MainActor func start(appName: String?) async {
         self.appName = appName
+        await connect(attempt: 0)
+    }
+
+    @MainActor private func connect(attempt: Int) async {
+        guard !stopping, !Task.isCancelled else { return }
+        guard hasAccess() else {
+            onConnection?(.permission)
+            return
+        }
+        do {
+            try await beginCapture()
+            if !stopping { onConnection?(nil) }
+        } catch {
+            handle(error, attempt: attempt)
+        }
+    }
+
+    @MainActor private func beginCapture() async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        guard !stopping else { return }
         guard let display = content.displays.first else {
             throw NSError(domain: "talkin", code: 2, userInfo: [NSLocalizedDescriptionKey: "no display for ScreenCaptureKit"])
         }
@@ -48,58 +94,50 @@ final class SystemAudioCapture: NSObject, SCStreamOutput, SCStreamDelegate {
         let s = SCStream(filter: filter, configuration: cfg, delegate: self)
         try s.addStreamOutput(self, type: .audio, sampleHandlerQueue: queue)
         try await s.startCapture()
+        guard !stopping else { try? await s.stopCapture(); return }
         stream = s
     }
 
-    func stop() async { stopping = true; try? await stream?.stopCapture() }
+    @MainActor func stop() async {
+        stopping = true
+        recovery?.cancel()
+        let current = stream
+        stream = nil
+        try? await current?.stopCapture()
+    }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sb: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .audio, sb.isValid, let pcm = sb.pcmBuffer() else { return }
         onBuffer?(pcm)
     }
 
-    /// The stream dies if the user clicks "stop" on the menu-bar recording indicator or the
-    /// capture daemon hiccups. Losing the other side's subtitles mid-call is the worst failure,
-    /// so reconnect until it works (or we're shutting down).
     func stream(_ stream: SCStream, didStopWithError error: Error) {
-        Log.info("system audio capture stopped: \(error)")
-        self.stream = nil
-        guard !stopping else { return }
-        onConnected?(false)
-        reconnect(attempt: 1)
+        Task { @MainActor [weak self] in
+            guard let self, self.stream === stream else { return }
+            self.stream = nil
+            self.handle(error, attempt: 0)
+        }
     }
 
-    /// Test hook (SIGUSR1): kill the stream the same way the menu-bar "stop" does, then go
-    /// through the normal didStopWithError path.
-    func simulateInterruption() async {
+    @MainActor func simulateInterruption() async {
         guard let s = stream else { return }
         try? await s.stopCapture()
-        stream(s, didStopWithError: NSError(domain: "talkin.test", code: -3817,
-                                            userInfo: [NSLocalizedDescriptionKey: "simulated user stop"]))
+        stream(s, didStopWithError: NSError(domain: SCStreamErrorDomain, code: SCStreamError.Code.userStopped.rawValue))
     }
 
-    /// Start failed (screen locked, permission not yet granted…): keep trying in the background
-    /// and report through onConnected, exactly like a mid-call interruption.
-    func retryInBackground(appName: String?) {
-        self.appName = appName
-        onConnected?(false)
-        reconnect(attempt: 1)
-    }
-
-    private func reconnect(attempt: Int) {
+    @MainActor private func handle(_ error: Error, attempt: Int) {
         guard !stopping else { return }
-        DispatchQueue.global().asyncAfter(deadline: .now() + min(Double(attempt), 5)) { [weak self] in
-            guard let self, !self.stopping else { return }
-            Task {
-                do {
-                    try await self.start(appName: self.appName)
-                    Log.info("system audio capture reconnected (attempt \(attempt))")
-                    self.onConnected?(true)
-                } catch {
-                    Log.info("system audio reconnect attempt \(attempt) failed: \(error)")
-                    self.reconnect(attempt: attempt + 1)
-                }
-            }
+        let reason = CaptureFailure.classify(error)
+        Log.info("system audio: \(reason), code=\((error as NSError).code), attempt=\(attempt)")
+        guard let delay = reason.retryDelay(after: attempt) else {
+            onConnection?(reason == .temporary ? .unavailable : reason)
+            return
+        }
+        onConnection?(.temporary)
+        recovery = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            await self?.connect(attempt: attempt + 1)
         }
     }
 }
@@ -121,6 +159,7 @@ extension CMSampleBuffer {
 
 final class MicCapture {
     let engine = AVAudioEngine()
+    private var tapped = false
     var onBuffer: ((AVAudioPCMBuffer) -> Void)?
 
     func start(device: AudioDevice?) throws {
@@ -131,11 +170,17 @@ final class MicCapture {
             throw NSError(domain: "talkin", code: 4, userInfo: [NSLocalizedDescriptionKey: "microphone unavailable (permission denied?)"])
         }
         input.installTap(onBus: 0, bufferSize: 2048, format: fmt) { [weak self] buf, _ in self?.onBuffer?(buf) }
+        tapped = true
         engine.prepare()
         try engine.start()
     }
 
-    func stop() { engine.inputNode.removeTap(onBus: 0); engine.stop() }
+    func stop() {
+        guard tapped else { return }
+        engine.inputNode.removeTap(onBus: 0)
+        tapped = false
+        engine.stop()
+    }
 }
 
 // MARK: - What the other side hears: virtual mic (BlackHole) fed with my voice + English TTS

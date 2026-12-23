@@ -169,17 +169,8 @@ struct SettingsView: View {
 
     private var subtitles: some View {
         Form {
-            HStack {
-                Text(L("字号", "Text size"))
-                Slider(value: $overlay.fontSize, in: 13...40, step: 1)
-                Text("\(Int(overlay.fontSize))").monospacedDigit().frame(width: 30)
-            }
-            HStack {
-                Text(L("背景不透明度", "Background opacity"))
-                Slider(value: $overlay.opacity, in: 0.5...1.0)
-                Text("\(Int(overlay.opacity * 100))%").monospacedDigit().frame(width: 40)
-            }
-            Toggle(L("紧凑模式（只显示一行字幕）", "Compact mode (one line of subtitles)"), isOn: $overlay.compact)
+            OverlayAppearance(model: overlay).padding(.vertical, 4)
+            Toggle(L("紧凑模式（只显示对方最新一句）", "Compact mode (latest incoming caption)"), isOn: $overlay.compact)
             Toggle(L("翻译我的话", "Translate me"), isOn: $overlay.translateMe)
             Button(L("显示字幕窗", "Show Subtitles")) { AppController.shared?.showPanel() }
         }

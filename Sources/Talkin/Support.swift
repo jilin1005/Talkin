@@ -298,8 +298,13 @@ final class Prefs {
     /// standard defaults *are* com.jilin1005.Talkin — and AppKit's window-frame autosave
     /// writes there too. A suite named after our own bundle ID is the one thing NSUserDefaults
     /// refuses to honour, so only use the suite when running unbundled (swift run / tests).
-    private let d: UserDefaults = Bundle.main.bundleIdentifier == "com.jilin1005.Talkin"
-        ? .standard : (UserDefaults(suiteName: "com.jilin1005.Talkin") ?? .standard)
+    private let d: UserDefaults = {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["TALKIN_HOME"] != nil { return .standard }
+        #endif
+        return Bundle.main.bundleIdentifier == "com.jilin1005.Talkin"
+            ? .standard : (UserDefaults(suiteName: "com.jilin1005.Talkin") ?? .standard)
+    }()
 
     var myLang: String { get { d.string(forKey: "myLang") ?? Lang.defaultMine } set { d.set(newValue, forKey: "myLang") } }
     var remoteLang: String { get { d.string(forKey: "remoteLang") ?? Lang.defaultRemote } set { d.set(newValue, forKey: "remoteLang") } }
@@ -320,6 +325,18 @@ final class Prefs {
     var fontSize: Double { get { d.object(forKey: "fontSize") as? Double ?? 20 } set { d.set(newValue, forKey: "fontSize") } }
     var compact: Bool { get { d.bool(forKey: "compact") } set { d.set(newValue, forKey: "compact") } }
     var opacity: Double { get { d.object(forKey: "opacity") as? Double ?? 0.94 } set { d.set(newValue, forKey: "opacity") } }
+    var theme: OverlayTheme {
+        get { OverlayTheme(rawValue: d.string(forKey: "overlayTheme") ?? "") ?? .ink }
+        set { d.set(newValue.rawValue, forKey: "overlayTheme") }
+    }
+    var cornerRadius: Double {
+        get { min(32, max(0, d.object(forKey: "overlayRadius") as? Double ?? 20)) }
+        set { d.set(newValue, forKey: "overlayRadius") }
+    }
+    var showOriginal: Bool {
+        get { d.object(forKey: "showOriginal") as? Bool ?? true }
+        set { d.set(newValue, forKey: "showOriginal") }
+    }
     var onboarded: Bool { get { d.bool(forKey: "onboarded") } set { d.set(newValue, forKey: "onboarded") } }
     /// Subtitle panel frame (NSStringFromRect). Kept here rather than in AppKit's frame autosave,
     /// which writes to whatever the process's standard defaults are — a different domain when the

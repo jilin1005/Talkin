@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 
-let version = "0.1.2"
+let version = "0.1.3"
 
 let usageZh = """
 Talkin \(version) — 本机双向会议同传，识别、翻译、发音都在这台 Mac 上完成

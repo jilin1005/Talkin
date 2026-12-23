@@ -2,6 +2,22 @@ import AVFoundation
 import CoreGraphics
 import Speech
 import Translation
+import AppKit
+
+@MainActor enum ScreenAccess {
+    private static var requested = false
+
+    @discardableResult static func request() -> Bool {
+        if !requested && !CGPreflightScreenCaptureAccess() {
+            requested = true
+            if CGRequestScreenCaptureAccess() { return true }
+        }
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+            NSWorkspace.shared.open(url)
+        }
+        return CGPreflightScreenCaptureAccess()
+    }
+}
 
 struct Check {
     let name: String
