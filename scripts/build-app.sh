@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ${1:-} == --install ]]; then exec zsh scripts/install.sh; fi
 VERSION=$(grep -m1 'let version' Sources/Talkin/Main.swift | sed -E 's/.*"(.*)".*/\1/')
-BUILD=${BUILD_NUMBER:-22}
+BUILD=${BUILD_NUMBER:-23}
 swift build -c release
 APP=dist/Talkin.app
 rm -rf "$APP"

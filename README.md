@@ -2,7 +2,7 @@
 
 # Talkin
 
-**[下载 Talkin v0.1.4 · macOS DMG](https://github.com/jilin1005/Talkin/releases/download/v0.1.4/Talkin-0.1.4-arm64.dmg)** · [所有版本](https://github.com/jilin1005/Talkin/releases) · Apple 芯片，macOS 26 及以上
+**[下载 Talkin v0.1.5 · macOS DMG](https://github.com/jilin1005/Talkin/releases/download/v0.1.5/Talkin-0.1.5-arm64.dmg)** · [所有版本](https://github.com/jilin1005/Talkin/releases) · Apple 芯片，macOS 26 及以上
 
 macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你说中文，Talkin 把译文读进虚拟麦克风。也可以只看字幕，自己开口回答。
 
@@ -22,7 +22,7 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 
 ## 安装
 
-1. 下载 [Talkin-0.1.4-arm64.dmg](https://github.com/jilin1005/Talkin/releases/download/v0.1.4/Talkin-0.1.4-arm64.dmg)，无需编译或安装开发工具。
+1. 下载 [Talkin-0.1.5-arm64.dmg](https://github.com/jilin1005/Talkin/releases/download/v0.1.5/Talkin-0.1.5-arm64.dmg)，无需编译或安装开发工具。
 2. 双击打开磁盘映像，把 `Talkin.app` 拖到 `Applications`（应用程序）。升级前先退出旧版本。
 3. 在「应用程序」里打开 Talkin，点击菜单栏的「T × 文」图标。首次下载语言模型需要网络，按需授权麦克风和系统录音。
 
@@ -35,10 +35,10 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 2. 确认信任本仓库后，在「终端」粘贴下面这一行，等待编译完成：
 
 ```sh
-(cd "$(mktemp -d)" && git clone --depth 1 --branch v0.1.4 https://github.com/jilin1005/Talkin.git && zsh Talkin/scripts/install.sh && open "$HOME/Applications/Talkin.app")
+(cd "$(mktemp -d)" && git clone --depth 1 --branch v0.1.5 https://github.com/jilin1005/Talkin.git && zsh Talkin/scripts/install.sh && open "$HOME/Applications/Talkin.app")
 ```
 
-也可以[下载 v0.1.4 源码 ZIP](https://github.com/jilin1005/Talkin/archive/refs/tags/v0.1.4.zip)，解压后在该文件夹的终端运行 `zsh scripts/install.sh`。脚本安装到 `~/Applications/Talkin.app`，不会覆盖旧版本。
+也可以[下载 v0.1.5 源码 ZIP](https://github.com/jilin1005/Talkin/archive/refs/tags/v0.1.5.zip)，解压后在该文件夹的终端运行 `zsh scripts/install.sh`。脚本安装到 `~/Applications/Talkin.app`，不会覆盖旧版本。
 
 </details>
 
@@ -50,6 +50,26 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 - 点击浮窗顶部的调色板，或打开「设置 → 字幕」，可切换墨夜、宣纸、深海、松林、丁香五种主题，调整字号、背景不透明度、圆角（0–32 pt），或隐藏原文。普通和紧凑模式共用外观，修改立即生效并自动保存。
 - **已授权但看不到对方字幕？** 打开「系统设置 → 隐私与安全性 → 屏幕与系统录音」，确认授权的是已安装的 Talkin，而不是磁盘映像或旧副本。若开关已打开，点浮窗的「重新打开 Talkin」，再手动开始同传。临时签名的应用升级后，macOS 可能要求重新确认。请勿重置整机隐私权限。
 - 权限未生效、系统拒绝采集或你手动停止录制时，Talkin 不会在后台反复请求。短暂的采集服务中断最多自动重试三次。终端直接运行 `talkin run` 时，系统可能检查终端的授权，而不是应用的授权。
+
+## 菜单栏与全局快捷键（v0.1.5 起）
+
+<img src="Resources/Brand/menu-preview.gif" alt="左侧是待机图标，右侧是同传时的翻书动画" width="216">
+
+待机时显示「T × 文」，同传开启后变成捧书的小人。识别语音或播报时翻页，安静时保持静止。若在 macOS 中开启「减少动态效果」，同传时只显示静态捧书图标。
+
+从菜单栏打开「快捷键…」，或进入「设置 → 快捷键」。全局快捷键默认关闭，开启后只要 Talkin 在运行，就可以在浏览器等其他应用中操作。关闭快捷键不影响菜单栏操作。
+
+| 默认组合 | 操作 |
+| --- | --- |
+| ⌃⌥S | 开始同传 / 结束并保存记录 |
+| ⌃⌥L | 显示 / 隐藏字幕窗，不中断同传 |
+| ⌃⌥M | 开关「翻译我的话」，不等于静音麦克风 |
+| ⌃⌥C | 切换紧凑模式 |
+| ⌃⌥K | 清空已显示的字幕和输入框，保留会话记录 |
+| ⌃⌥R | 交换「对方说」与「我说」 |
+| ⌃⌥1 / ⌃⌥2 | 应用语言预设，初始为英语（美国）→ 中文、日语 → 中文 |
+
+⌃ 是 Control，⌥ 是 Option。点击右侧的按键，再按至少两个修饰键（⌃、⌥、⇧、⌘）和一个字母、数字、常用标点或空格。Esc 取消，Delete 清除。若显示橙色警告，换一个未占用的组合。两个语言预设可分别修改双方语言，修改自动保存。
 
 ## 相比原版的变化
 

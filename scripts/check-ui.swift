@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import Combine
 import ScreenCaptureKit
 import SwiftUI
@@ -29,6 +30,7 @@ let version = "preview"
         print("PASS: blocked preflight reports permission once without starting capture")
 
         _ = NSApplication.shared
+        try checkMenuIcon()
         let model = OverlayModel()
         model.resetAppearance()
         model.compact = false
@@ -61,6 +63,127 @@ let version = "preview"
         try render(OverlayAppearance(model: model).padding(18).background(Color(nsColor: .windowBackgroundColor)), name: "controls", width: 336, height: 290)
         print("PASS: five themes, compact and permission layouts, appearance settings round trip")
         checkDragging()
+        try checkShortcuts()
+    }
+
+    @MainActor static func checkMenuIcon() throws {
+        var animation = MenuBarIcon.Animation()
+        func tick(_ active: Bool, _ speech: Bool = false, reduced: Bool = false) -> NSImage {
+            animation.next(active: active, speech: speech, reduceMotion: reduced)
+        }
+        let original = tick(false)
+        let reading = tick(true)
+        precondition(original !== reading && reading === MenuBarIcon.reading)
+        let frames = (0..<16).map { tick(true, $0 == 0) }
+        precondition(frames.first !== reading && frames.last === reading)
+        precondition(tick(true, true, reduced: true) === reading && tick(false) === original)
+        let sequence = [original, reading] + frames
+        for (index, frame) in sequence.enumerated() {
+            precondition(frame.isTemplate && frame.size == original.size)
+            let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 144, pixelsHigh: 132, bitsPerSample: 8,
+                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                          bytesPerRow: 0, bitsPerPixel: 0)!
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+            NSColor(white: 0.96, alpha: 1).setFill()
+            NSRect(x: 0, y: 0, width: 144, height: 132).fill()
+            frame.draw(in: NSRect(x: 12, y: 12, width: 120, height: 108))
+            NSGraphicsContext.restoreGraphicsState()
+            try bitmap.representation(using: .png, properties: [:])!.write(to: Paths.root.appendingPathComponent("icon-\(index).png"))
+        }
+        print("PASS: idle, reading, page turn, reduced motion and stop")
+    }
+
+    @MainActor static func checkShortcuts() throws {
+        Prefs.shared.shortcuts = ShortcutPreferences()
+        let shortcuts = Shortcuts.shared
+        shortcuts.activate()
+        let controller = AppController()
+        let model = controller.model
+        model.settingsTab = .shortcuts
+        try render(SettingsView(overlay: model).background(Color(nsColor: .windowBackgroundColor)), name: "shortcuts", width: 720, height: 540)
+        precondition(!shortcuts.preferences.enabled && shortcuts.activeKey(.session) == nil)
+        func press(_ code: Int, _ flags: NSEvent.ModifierFlags = []) {
+            let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                                         windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "",
+                                         isARepeat: false, keyCode: UInt16(code))!
+            NSApp.sendEvent(event)
+        }
+        shortcuts.record(.panel)
+        press(kVK_ANSI_S, [.command])
+        precondition(!shortcuts.message.isEmpty && shortcuts.recording == .panel)
+        press(kVK_ANSI_S, [.control, .option])
+        precondition(shortcuts.message.contains(QuickAction.session.details.title))
+        press(kVK_Escape)
+        precondition(shortcuts.recording == nil)
+        shortcuts.record(.panel)
+        press(kVK_ANSI_J, [.control, .option, .shift])
+        precondition(Prefs.shared.shortcuts.keys["panel"]?.display == "⌃⌥⇧J")
+        shortcuts.record(.panel)
+        press(kVK_Delete)
+        precondition(Prefs.shared.shortcuts.keys["panel"] == nil)
+        shortcuts.resetKeys()
+        let key = shortcuts.preferences.keys["swap"]!
+        var reserved: EventHotKeyRef?
+        let result = RegisterEventHotKey(UInt32(key.code), key.carbonFlags, EventHotKeyID(signature: 1, id: 2),
+                                         GetApplicationEventTarget(), OptionBits(kEventHotKeyExclusive), &reserved)
+        shortcuts.setEnabled(true)
+        precondition(shortcuts.conflicts.contains(.swap) && shortcuts.activeKey(.swap) == nil)
+        if result == noErr { UnregisterEventHotKey(reserved) }
+        shortcuts.setEnabled(true)
+        let action = QuickAction.allCases.first { shortcuts.activeKey($0) != nil }!
+        var received: QuickAction?
+        shortcuts.perform = { received = $0 }
+        func send(_ kind: Int) {
+            var event: EventRef?
+            var identity = EventHotKeyID(signature: 0x544C4B4E, id: UInt32(QuickAction.allCases.firstIndex(of: action)!))
+            precondition(CreateEvent(nil, OSType(kEventClassKeyboard), UInt32(kind), GetCurrentEventTime(), 0, &event) == noErr)
+            defer { ReleaseEvent(event) }
+            precondition(SetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                           MemoryLayout<EventHotKeyID>.size, &identity) == noErr)
+            SendEventToEventTarget(event, GetApplicationEventTarget())
+        }
+        send(kEventHotKeyPressed)
+        precondition(received == action)
+        received = nil
+        send(kEventHotKeyPressed)
+        precondition(received == nil, "Held key triggered twice")
+        send(kEventHotKeyReleased)
+        send(kEventHotKeyPressed)
+        precondition(received == action)
+        received = nil
+        shortcuts.setEnabled(false)
+        send(kEventHotKeyPressed)
+        precondition(received == nil && QuickAction.allCases.allSatisfy { shortcuts.activeKey($0) == nil })
+        shortcuts.perform = nil
+        for (choice, remote, mine) in [(QuickAction.firstPair, "en-US", "zh-CN"), (.secondPair, "ja-JP", "zh-CN"), (.swap, "zh-CN", "ja-JP")] {
+            controller.performQuickAction(choice)
+            precondition(model.remoteID == remote && model.myID == mine, "Unexpected language preset: \(choice)")
+        }
+        model.draft = "sample"
+        model.add(Line(mine: false, original: "Hello", translated: "你好"))
+        controller.performQuickAction(.clear)
+        precondition(model.lines.isEmpty && model.draft.isEmpty)
+        print("PASS: shortcut recording, conflicts, persistence, registration, dispatch, disable, presets and clear")
+        controller.launch(start: nil, quitWhenSessionEnds: false, showOnboarding: false)
+        defer { AppInstance.release() }
+        let menu = NSMenu()
+        controller.menuNeedsUpdate(menu)
+        let visible = L("显示字幕窗", "Show captions")
+        let hidden = L("隐藏字幕窗", "Hide captions")
+        precondition(menu.indexOfItem(withTitle: visible) >= 0)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: visible))
+        controller.menuNeedsUpdate(menu)
+        precondition(menu.indexOfItem(withTitle: hidden) >= 0)
+        controller.performQuickAction(.panel)
+        controller.menuNeedsUpdate(menu)
+        precondition(menu.indexOfItem(withTitle: visible) >= 0)
+        let tools = menu.item(withTitle: L("字幕工具", "Caption tools"))!.submenu!
+        tools.performActionForItem(at: tools.indexOfItem(withTitle: L("字幕外观…", "Appearance…")))
+        precondition(model.settingsTab == .subtitles)
+        menu.performActionForItem(at: menu.indexOfItem(withTitle: L("快捷键…", "Shortcuts…")))
+        precondition(model.settingsTab == .shortcuts)
+        print("PASS: menu show/hide, subtitle appearance and shortcuts navigation")
     }
 
     @MainActor static func checkDragging() {

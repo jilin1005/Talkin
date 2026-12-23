@@ -9,13 +9,14 @@ import SwiftUI
     static var shared: AppController!
 
     let model = OverlayModel()
+    private let shortcuts = Shortcuts.shared
     private(set) var engine: Engine?
     private var panel: OverlayPanel!
     private var statusItem: NSStatusItem!
     private var quitWhenSessionEnds = false
     private var timers: [Timer] = []
     private var signalSources: [DispatchSourceSignal] = []
-    private var iconPhase = 0
+    private var iconAnimation = MenuBarIcon.Animation()
     private var menuOpen = false
     private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
@@ -40,6 +41,8 @@ import SwiftUI
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
+        shortcuts.perform = { [weak self] action in self?.performQuickAction(action) }
+        if !quitWhenSessionEnds { shortcuts.activate() }
 
         timers.append(Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.pollControl() }
@@ -175,10 +178,9 @@ import SwiftUI
     // MARK: menu bar icon
 
     private func animateIcon() {
-        let moving = engine != nil && (model.remoteActive || model.speaking)
-        let pulse = moving && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        iconPhase = pulse ? (iconPhase + 1) % MenuBarIcon.frames.count : 0
-        let icon = engine == nil ? MenuBarIcon.idle : MenuBarIcon.frames[iconPhase]
+        let icon = iconAnimation.next(active: engine != nil && !stopping,
+                                      speech: model.remoteActive || model.speaking || !model.meLive.isEmpty,
+                                      reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
         if statusItem.button?.image !== icon { statusItem.button?.image = icon }
         let warn = model.captureFailure != nil || !model.banner.isEmpty
         statusItem.button?.title = warn ? " !" : ""
@@ -200,57 +202,113 @@ import SwiftUI
 
     private func rebuild(_ menu: NSMenu) {
         menu.removeAllItems()
-        let st = Prefs.shared
-        let remote = Lang.of(st.remoteLang), mine = Lang.of(st.myLang)
-
-        let header = NSMenuItem(title: engine != nil ? L("同传中 · ", "Interpreting · ") + "\(model.remoteName) ⇄ \(model.myName)"
-                                                     : L("未在同传 · ", "Not interpreting · ") + "\(remote.plain) ⇄ \(mine.plain)", action: nil, keyEquivalent: "")
-        header.isEnabled = false
-        menu.addItem(header)
-        if engine != nil {
-            let who = model.listeners.isEmpty ? L("会议软件还没有使用虚拟麦克风", "No meeting app is using the virtual microphone yet")
-                                              : L("\(model.listeners.joined(separator: "、")) 正在使用虚拟麦克风", "\(model.listeners.joined(separator: ", ")) is using the virtual microphone")
-            let sub = NSMenuItem(title: who, action: nil, keyEquivalent: ""); sub.isEnabled = false
-            menu.addItem(sub)
+        menu.autoenablesItems = false
+        let busy = model.starting || stopping || model.switching
+        let running = engine != nil
+        let status: String
+        if stopping { status = L("保存中", "Saving") }
+        else if model.starting { status = L("启动中", "Starting") }
+        else if model.switching { status = L("切换中", "Switching") }
+        else if model.captureFailure == .permission { status = L("等待授权", "Access needed") }
+        else { status = running ? L("同传中", "Live") : L("待机", "Ready") }
+        menu.addItem(.sectionHeader(title: "\(status)  ·  \(model.remoteName) → \(model.myName)"))
+        let session = quickItem(.session, running ? L("结束同传并保存", "Stop and save") : L("开始同传", "Start interpreting"),
+                                symbol: running ? "stop.fill" : "play.fill")
+        session.isEnabled = !stopping
+        menu.addItem(session)
+        menu.addItem(quickItem(.panel, panel.isVisible ? L("隐藏字幕窗", "Hide captions") : L("显示字幕窗", "Show captions")))
+        let translate = quickItem(.translate, symbol: model.translateMe ? "mic.fill" : "mic.slash")
+        translate.state = model.translateMe ? .on : .off
+        translate.toolTip = L("只控制麦克风翻译，不会静音原声。", "Controls translation only. Does not mute original audio.")
+        menu.addItem(translate)
+        if running {
+            let route = model.outputDevice.map { device in
+                model.listeners.isEmpty ? L("未接入：", "Not connected: ") + device
+                    : L("译文输出：", "Output: ") + model.listeners.joined(separator: ", ")
+            } ?? L("仅字幕 · 无虚拟麦克风", "Captions only · no virtual mic")
+            menu.addItem(.sectionHeader(title: route))
         }
         menu.addItem(.separator())
-
-        if engine == nil {
-            menu.addItem(item(L("开始同传", "Start Interpreting"), #selector(menuStart), "s"))
-        } else {
-            menu.addItem(item(L("结束同传并保存记录", "End and Save Transcript"), #selector(menuStop), "s"))
+        let remote = langMenu(L("对方说", "They speak"), current: model.remoteID, tag: 1)
+        let mine = langMenu(L("我说", "I speak"), current: model.myID, tag: 2)
+        let swap = quickItem(.swap)
+        let presets = item(L("语言预设", "Language presets"), nil, symbol: "bookmark")
+        let pairs = NSMenu()
+        for (action, pair) in [(QuickAction.firstPair, shortcuts.preferences.first), (.secondPair, shortcuts.preferences.second)] {
+            let option = quickItem(action, pair.title)
+            if pair.remote == model.remoteID && pair.mine == model.myID { option.state = .on }
+            pairs.addItem(option)
         }
-        menu.addItem(item(L("显示字幕窗", "Show Subtitles"), #selector(menuShow), "l"))
-        let tm = item(L("翻译我的话", "Translate Me"), #selector(menuToggleTranslate), "t")
-        tm.state = model.translateMe ? .on : .off
-        menu.addItem(tm)
-        menu.addItem(.separator())
-
-        menu.addItem(langMenu(L("对方说", "They speak"), current: model.remoteID, tag: 1))
-        menu.addItem(langMenu(L("我说", "I speak"), current: model.myID, tag: 2))
+        pairs.addItem(.separator())
+        pairs.addItem(item(L("编辑预设与快捷键…", "Edit presets and shortcuts…"), #selector(menuShortcuts), symbol: "keyboard"))
+        presets.submenu = pairs
+        for choice in [remote, mine, swap, presets] {
+            choice.isEnabled = !busy
+            menu.addItem(choice)
+        }
         menu.addItem(appMenu())
-        if engine != nil {
-            let note = NSMenuItem(title: L("（声音来源下次开始时生效）", "(Audio source changes apply next session)"), action: nil, keyEquivalent: "")
-            note.isEnabled = false
-            menu.addItem(note)
-        }
         menu.addItem(.separator())
-
+        let captions = item(L("字幕工具", "Caption tools"), nil, symbol: "textformat.size")
+        let tools = NSMenu()
+        let compact = quickItem(.compact)
+        compact.state = model.compact ? .on : .off
+        tools.addItem(compact)
+        let original = item(L("显示原文", "Show originals"), #selector(menuOriginal))
+        original.state = model.showOriginal ? .on : .off
+        tools.addItem(original)
+        tools.addItem(quickItem(.clear))
+        tools.addItem(.separator())
+        tools.addItem(item(L("字幕外观…", "Appearance…"), #selector(menuAppearance), symbol: "paintpalette"))
+        captions.submenu = tools
+        menu.addItem(captions)
         menu.addItem(recordsMenu())
-        menu.addItem(item(L("设置…", "Settings…"), #selector(menuSettings), ","))
-        menu.addItem(item(L("使用引导…", "Setup Guide…"), #selector(menuOnboarding), ""))
+        menu.addItem(item(L("快捷键…", "Shortcuts…"), #selector(menuShortcuts), symbol: "keyboard"))
+        menu.addItem(item(L("设置…", "Settings…"), #selector(menuSettings), ",", symbol: "gearshape"))
+        menu.addItem(item(L("使用引导…", "Setup Guide…"), #selector(menuOnboarding), symbol: "questionmark.circle"))
         menu.addItem(.separator())
-        menu.addItem(item(L("退出Talkin", "Quit Talkin"), #selector(menuQuit), "q"))
+        menu.addItem(item(L("退出 Talkin", "Quit Talkin"), #selector(menuQuit), "q", symbol: "power"))
     }
 
-    private func item(_ title: String, _ sel: Selector, _ key: String) -> NSMenuItem {
-        let i = NSMenuItem(title: title, action: sel, keyEquivalent: key)
-        i.target = self
-        return i
+    private func item(_ title: String, _ selector: Selector?, _ key: String = "", symbol: String? = nil) -> NSMenuItem {
+        let entry = NSMenuItem(title: title, action: selector, keyEquivalent: key)
+        entry.target = self
+        if let symbol { entry.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+        return entry
+    }
+
+    private func quickItem(_ action: QuickAction, _ title: String? = nil, symbol: String? = nil) -> NSMenuItem {
+        let entry = item(title ?? action.details.title, #selector(menuQuick(_:)), symbol: symbol ?? action.details.symbol)
+        entry.representedObject = action
+        if let key = shortcuts.activeKey(action) {
+            entry.keyEquivalent = key.key
+            entry.keyEquivalentModifierMask = key.flags
+        }
+        return entry
+    }
+
+    @objc private func menuQuick(_ sender: NSMenuItem) {
+        if let action = sender.representedObject as? QuickAction { performQuickAction(action) }
+    }
+
+    func performQuickAction(_ action: QuickAction) {
+        switch action {
+        case .session:
+            guard !stopping else { return }
+            if engine == nil { startFromSettings() } else { stopSession() }
+        case .panel:
+            if panel.isVisible { panel.orderOut(nil) } else { showPanel() }
+        case .translate: model.translateMe.toggle()
+        case .compact: model.compact.toggle()
+        case .clear: model.clearCaptions()
+        case .swap: pickLanguages(remote: model.myID, mine: model.remoteID)
+        case .firstPair, .secondPair:
+            let pair = action == .firstPair ? shortcuts.preferences.first : shortcuts.preferences.second
+            pickLanguages(remote: pair.remote, mine: pair.mine)
+        }
     }
 
     private func langMenu(_ title: String, current: String, tag: Int) -> NSMenuItem {
-        let parent = NSMenuItem(title: title + L("：", ": ") + Lang.of(current).name, action: nil, keyEquivalent: "")
+        let parent = item(title + L("：", ": ") + Lang.of(current).name, nil, symbol: tag == 1 ? "ear" : "person.wave.2")
         let sub = NSMenu()
         for l in Lang.all {
             let i = NSMenuItem(title: l.name, action: #selector(menuPickLang(_:)), keyEquivalent: "")
@@ -266,7 +324,8 @@ import SwiftUI
 
     private func appMenu() -> NSMenuItem {
         let current = Prefs.shared.remoteApp
-        let parent = NSMenuItem(title: L("只听：", "Listen to: ") + (current ?? L("全部系统声音", "All system audio")), action: nil, keyEquivalent: "")
+        let label = engine == nil ? L("只听：", "Listen to: ") : L("下次只听：", "Listen next time: ")
+        let parent = item(label + (current ?? L("全部系统声音", "All system audio")), nil, symbol: "waveform")
         let sub = NSMenu()
         let all = NSMenuItem(title: L("全部系统声音", "All system audio"), action: #selector(menuPickApp(_:)), keyEquivalent: "")
         all.target = self; all.state = current == nil ? .on : .off
@@ -285,7 +344,7 @@ import SwiftUI
     }
 
     private func recordsMenu() -> NSMenuItem {
-        let parent = NSMenuItem(title: L("会议记录", "Meeting Transcripts"), action: nil, keyEquivalent: "")
+        let parent = item(L("会议记录", "Meeting Transcripts"), nil, symbol: "doc.text")
         let sub = NSMenu()
         let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HHmmss"
         let show = DateFormatter(); show.dateFormat = L("M月d日 HH:mm", "MMM d, HH:mm")
@@ -310,11 +369,10 @@ import SwiftUI
         return parent
     }
 
-    @objc private func menuStart() { startFromSettings() }
-    @objc private func menuStop() { stopSession() }
-    @objc private func menuShow() { showPanel() }
-    @objc private func menuToggleTranslate() { model.translateMe.toggle() }
-    @objc private func menuSettings() { showSettingsWindow() }
+    @objc private func menuOriginal() { model.showOriginal.toggle() }
+    @objc private func menuShortcuts() { model.settingsTab = .shortcuts; showSettingsWindow() }
+    @objc private func menuAppearance() { model.settingsTab = .subtitles; showSettingsWindow() }
+    @objc private func menuSettings() { model.settingsTab = .general; showSettingsWindow() }
     @objc private func menuOnboarding() { showOnboardingWindow() }
     @objc private func menuQuit() { quit() }
     @objc private func menuOpenFolder() { NSWorkspace.shared.open(Paths.sessions) }
@@ -336,16 +394,21 @@ import SwiftUI
         let nextMine = same && mine == model.myID ? model.remoteID : mine
         guard translationLang(nextRemote) != translationLang(nextMine),
               nextRemote != model.remoteID || nextMine != model.myID else { return }
-        Task {
-            if let engine {
-                guard await engine.changeLanguages(remote: nextRemote, mine: nextMine) else { return }
-            }
+        func remember() {
             if !quitWhenSessionEnds {
                 Prefs.shared.remoteLang = nextRemote
                 Prefs.shared.myLang = nextMine
             }
-            if engine == nil { syncLanguages() }
             Log.info("languages: \(nextRemote) ⇄ \(nextMine)")
+        }
+        guard let engine else {
+            remember()
+            model.setLanguages(remote: Lang.of(nextRemote), mine: Lang.of(nextMine))
+            return
+        }
+        Task {
+            if await engine.changeLanguages(remote: nextRemote, mine: nextMine) { remember() }
+            else if !model.languageError.isEmpty { showPanel() }
         }
     }
 

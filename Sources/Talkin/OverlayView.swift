@@ -50,8 +50,7 @@ private struct OverlayLanguageMenu: View {
 }
 
 struct OverlayView: View {
-    let model: OverlayModel
-    @State private var draft = ""
+    @Bindable var model: OverlayModel
     @State private var editingAppearance = false
     private var theme: OverlayTheme { model.theme }
     private var panel: RoundedRectangle { RoundedRectangle(cornerRadius: model.cornerRadius, style: .continuous) }
@@ -117,8 +116,7 @@ struct OverlayView: View {
                     OverlayAppearance(model: model).frame(width: 300).padding(18)
                 }
             icon("eraser", L("清空字幕，保留记录", "Clear captions, keep transcript")) {
-                model.lines.removeAll()
-                draft = ""
+                model.clearCaptions()
             }
             icon(model.compact ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
                  model.compact ? L("展开", "Expand") : L("紧凑字幕", "Compact captions")) { model.compact.toggle() }
@@ -272,13 +270,13 @@ struct OverlayView: View {
     private var inputBar: some View {
         HStack(spacing: 10) {
             Image(systemName: "keyboard").foregroundStyle(theme.secondary)
-            TextField("", text: $draft, prompt: Text(L("输入文字，回车译成\(model.remoteName)", "Type and press Return to translate to \(model.remoteName)")).foregroundStyle(theme.secondary))
+            TextField("", text: $model.draft, prompt: Text(L("输入文字，回车译成\(model.remoteName)", "Type and press Return to translate to \(model.remoteName)")).foregroundStyle(theme.secondary))
                 .textFieldStyle(.plain).font(.system(size: 14)).onSubmit(send)
             Button(action: send) {
                 Image(systemName: "arrow.up.circle.fill").font(.system(size: 22))
-                    .foregroundStyle(draft.isEmpty ? theme.secondary : theme.accent)
+                    .foregroundStyle(model.draft.isEmpty ? theme.secondary : theme.accent)
             }
-            .buttonStyle(.plain).disabled(draft.isEmpty || !model.active)
+            .buttonStyle(.plain).disabled(model.draft.isEmpty || !model.active)
             .accessibilityLabel(L("翻译并播报", "Translate and speak"))
         }
         .padding(.horizontal, 12).frame(height: 40)
@@ -287,9 +285,9 @@ struct OverlayView: View {
     }
 
     private func send() {
-        let message = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let message = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard model.active, !message.isEmpty else { return }
-        draft = ""
+        model.draft = ""
         model.onType?(message)
     }
 

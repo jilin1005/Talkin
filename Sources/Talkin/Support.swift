@@ -306,6 +306,14 @@ final class Prefs {
             ? .standard : (UserDefaults(suiteName: "com.jilin1005.Talkin") ?? .standard)
     }()
 
+    var shortcuts: ShortcutPreferences {
+        get {
+            guard let data = d.data(forKey: "shortcuts"),
+                  let settings = try? JSONDecoder().decode(ShortcutPreferences.self, from: data) else { return ShortcutPreferences() }
+            return settings
+        }
+        set { d.set(try? JSONEncoder().encode(newValue), forKey: "shortcuts") }
+    }
     var myLang: String { get { d.string(forKey: "myLang") ?? Lang.defaultMine } set { d.set(newValue, forKey: "myLang") } }
     var remoteLang: String { get { d.string(forKey: "remoteLang") ?? Lang.defaultRemote } set { d.set(newValue, forKey: "remoteLang") } }
     /// Interface language: "auto" (follow macOS), "zh", "en". Takes effect on the next launch.

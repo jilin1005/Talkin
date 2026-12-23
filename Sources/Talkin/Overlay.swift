@@ -11,7 +11,14 @@ struct Line: Identifiable {
 
 /// Everything the overlay and the menu bar show. Lives as long as the app; each session resets it.
 @Observable final class OverlayModel {
+    var settingsTab: SettingsTab = .general
     var lines: [Line] = []
+    var draft = ""
+
+    func clearCaptions() {
+        lines.removeAll()
+        draft = ""
+    }
     var remoteLive = ""
     var remoteLivePreview = ""
     var meLive = ""

@@ -59,17 +59,32 @@ import SwiftUI
     }
 }
 
+enum SettingsTab: Hashable { case general, audio, subtitles, shortcuts, records, advanced }
+
 struct SettingsView: View {
     @Bindable var overlay: OverlayModel
     @StateObject private var s = SettingsModel()
 
     var body: some View {
-        TabView {
-            general.tabItem { Label(L("通用", "General"), systemImage: "gearshape") }
-            audio.tabItem { Label(L("语言与声音", "Audio"), systemImage: "waveform") }
-            subtitles.tabItem { Label(L("字幕", "Subtitles"), systemImage: "captions.bubble") }
-            records.tabItem { Label(L("会议记录", "Transcripts"), systemImage: "doc.text") }
-            advanced.tabItem { Label(L("高级", "Advanced"), systemImage: "terminal") }
+        VStack(spacing: 12) {
+            Picker(L("设置", "Settings"), selection: $overlay.settingsTab) {
+                Text(L("通用", "General")).tag(SettingsTab.general)
+                Text(L("语言与声音", "Audio")).tag(SettingsTab.audio)
+                Text(L("字幕", "Subtitles")).tag(SettingsTab.subtitles)
+                Text(L("快捷键", "Shortcuts")).tag(SettingsTab.shortcuts)
+                Text(L("会议记录", "Transcripts")).tag(SettingsTab.records)
+                Text(L("高级", "Advanced")).tag(SettingsTab.advanced)
+            }.labelsHidden().pickerStyle(.segmented).padding(.horizontal, 18)
+            Group {
+                switch overlay.settingsTab {
+                case .general: general
+                case .audio: audio
+                case .subtitles: subtitles
+                case .shortcuts: ShortcutSettings()
+                case .records: records
+                case .advanced: advanced
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(20)
         .frame(width: 720, height: 540)
