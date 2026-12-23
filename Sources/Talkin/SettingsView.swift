@@ -60,7 +60,7 @@ import SwiftUI
 }
 
 struct SettingsView: View {
-    @ObservedObject var overlay: OverlayModel
+    @Bindable var overlay: OverlayModel
     @StateObject private var s = SettingsModel()
 
     var body: some View {

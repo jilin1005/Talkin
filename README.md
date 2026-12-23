@@ -2,7 +2,7 @@
 
 # Talkin
 
-**[下载 Talkin v0.1.3 · macOS DMG](https://github.com/jilin1005/Talkin/releases/download/v0.1.3/Talkin-0.1.3-arm64.dmg)** · [所有版本](https://github.com/jilin1005/Talkin/releases) · Apple 芯片，macOS 26 及以上
+**[下载 Talkin v0.1.4 · macOS DMG](https://github.com/jilin1005/Talkin/releases/download/v0.1.4/Talkin-0.1.4-arm64.dmg)** · [所有版本](https://github.com/jilin1005/Talkin/releases) · Apple 芯片，macOS 26 及以上
 
 macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你说中文，Talkin 把译文读进虚拟麦克风。也可以只看字幕，自己开口回答。
 
@@ -22,7 +22,7 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 
 ## 安装
 
-1. 下载 [Talkin-0.1.3-arm64.dmg](https://github.com/jilin1005/Talkin/releases/download/v0.1.3/Talkin-0.1.3-arm64.dmg)，无需编译或安装开发工具。
+1. 下载 [Talkin-0.1.4-arm64.dmg](https://github.com/jilin1005/Talkin/releases/download/v0.1.4/Talkin-0.1.4-arm64.dmg)，无需编译或安装开发工具。
 2. 双击打开磁盘映像，把 `Talkin.app` 拖到 `Applications`（应用程序）。升级前先退出旧版本。
 3. 在「应用程序」里打开 Talkin，点击菜单栏的「T × 文」图标。首次下载语言模型需要网络，按需授权麦克风和系统录音。
 
@@ -35,10 +35,10 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 2. 确认信任本仓库后，在「终端」粘贴下面这一行，等待编译完成：
 
 ```sh
-(cd "$(mktemp -d)" && git clone --depth 1 --branch v0.1.3 https://github.com/jilin1005/Talkin.git && zsh Talkin/scripts/install.sh && open "$HOME/Applications/Talkin.app")
+(cd "$(mktemp -d)" && git clone --depth 1 --branch v0.1.4 https://github.com/jilin1005/Talkin.git && zsh Talkin/scripts/install.sh && open "$HOME/Applications/Talkin.app")
 ```
 
-也可以[下载 v0.1.3 源码 ZIP](https://github.com/jilin1005/Talkin/archive/refs/tags/v0.1.3.zip)，解压后在该文件夹的终端运行 `zsh scripts/install.sh`。脚本安装到 `~/Applications/Talkin.app`，不会覆盖旧版本。
+也可以[下载 v0.1.4 源码 ZIP](https://github.com/jilin1005/Talkin/archive/refs/tags/v0.1.4.zip)，解压后在该文件夹的终端运行 `zsh scripts/install.sh`。脚本安装到 `~/Applications/Talkin.app`，不会覆盖旧版本。
 
 </details>
 
@@ -46,6 +46,7 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 
 <img src="Resources/Brand/overlay-paper.png" alt="宣纸主题下的双语浮窗示例" width="740">
 
+- **移动浮窗（v0.1.4 起）**：按住语言选择和麦克风之间的横条或两侧留白拖动。紧凑模式下也可以直接拖字幕。窗口位置自动保存。
 - 点击浮窗顶部的调色板，或打开「设置 → 字幕」，可切换墨夜、宣纸、深海、松林、丁香五种主题，调整字号、背景不透明度、圆角（0–32 pt），或隐藏原文。普通和紧凑模式共用外观，修改立即生效并自动保存。
 - **已授权但看不到对方字幕？** 打开「系统设置 → 隐私与安全性 → 屏幕与系统录音」，确认授权的是已安装的 Talkin，而不是磁盘映像或旧副本。若开关已打开，点浮窗的「重新打开 Talkin」，再手动开始同传。临时签名的应用升级后，macOS 可能要求重新确认。请勿重置整机隐私权限。
 - 权限未生效、系统拒绝采集或你手动停止录制时，Talkin 不会在后台反复请求。短暂的采集服务中断最多自动重试三次。终端直接运行 `talkin run` 时，系统可能检查终端的授权，而不是应用的授权。
@@ -90,7 +91,7 @@ talkin stop
 
 构建后运行 `scripts/check-talkin.sh`。需要 `ffmpeg` 以及英、中、日语模型。脚本使用合成音频和独立临时目录，检查静音、噪声、短回答、音色过滤和会话内切换；不读取真实麦克风，不向虚拟麦克风播音。实际通话中的噪声、延迟和音质仍取决于设备和环境。
 
-`scripts/check-ui.sh` 使用模拟错误验证采集重试策略，用示例对话渲染浮窗并检查外观偏好。预览保存在 `.build/ui-check/`，不请求真实录屏授权。
+`scripts/check-ui.sh` 使用模拟错误验证采集重试策略，用示例对话验证外观、拖动、位置保存，以及持续更新字幕时两侧语言菜单的稳定性和选项响应。预览保存在 `.build/ui-check/`，不请求真实录屏授权。
 
 ## 维护者：分发应用包
 

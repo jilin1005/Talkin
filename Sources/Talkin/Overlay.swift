@@ -1,4 +1,5 @@
 import AppKit
+import Observation
 import SwiftUI
 
 struct Line: Identifiable {
@@ -9,36 +10,36 @@ struct Line: Identifiable {
 }
 
 /// Everything the overlay and the menu bar show. Lives as long as the app; each session resets it.
-final class OverlayModel: ObservableObject {
-    @Published var lines: [Line] = []
-    @Published var remoteLive = ""
-    @Published var remoteLivePreview = ""
-    @Published var meLive = ""
-    @Published var speaking = false
-    @Published var remoteActive = false
-    @Published var banner = ""
+@Observable final class OverlayModel {
+    var lines: [Line] = []
+    var remoteLive = ""
+    var remoteLivePreview = ""
+    var meLive = ""
+    var speaking = false
+    var remoteActive = false
+    var banner = ""
 
-    @Published var active = false              // a session is running
-    @Published var starting = false
-    @Published var switching = false
-    @Published var languageError = ""
-    @Published var remoteID = Prefs.shared.remoteLang
-    @Published var myID = Prefs.shared.myLang
-    @Published var remoteName = L("英语", "English")
-    @Published var myName = L("中文", "Chinese")
-    @Published var remoteShort = L("英", "EN")
-    @Published var myShort = L("中", "ZH")
-    @Published var source = ""                 // what we listen to: "全部系统声音" / "企业微信"
-    @Published var mic = ""
-    @Published var outputDevice: String?       // virtual mic we speak into, nil = subtitles only
-    @Published var listeners: [String] = []    // meeting apps reading that virtual mic
-    @Published var captureFailure: CaptureFailure?
-    @Published var notHeard = false            // a translation wasn't spoken because nobody listens
-    @Published var echoGuard = true
+    var active = false              // a session is running
+    var starting = false
+    var switching = false
+    var languageError = ""
+    var remoteID = Prefs.shared.remoteLang
+    var myID = Prefs.shared.myLang
+    var remoteName = L("英语", "English")
+    var myName = L("中文", "Chinese")
+    var remoteShort = L("英", "EN")
+    var myShort = L("中", "ZH")
+    var source = ""                 // what we listen to: "全部系统声音" / "企业微信"
+    var mic = ""
+    var outputDevice: String?       // virtual mic we speak into, nil = subtitles only
+    var listeners: [String] = []    // meeting apps reading that virtual mic
+    var captureFailure: CaptureFailure?
+    var notHeard = false            // a translation wasn't spoken because nobody listens
+    var echoGuard = true
 
     /// What the user toggles is remembered; what a session sets from CLI flags (--subtitles-only)
     /// is not — `persist` is off while a session applies its config.
-    @Published var translateMe = Prefs.shared.translateMe {
+    var translateMe = Prefs.shared.translateMe {
         didSet {
             if persist { Prefs.shared.translateMe = translateMe }
             onTranslateChanged?(translateMe)
@@ -46,12 +47,12 @@ final class OverlayModel: ObservableObject {
     }
     var onTranslateChanged: ((Bool) -> Void)?
     private var persist = true
-    @Published var fontSize = CGFloat(Prefs.shared.fontSize) { didSet { Prefs.shared.fontSize = Double(fontSize) } }
-    @Published var compact = Prefs.shared.compact { didSet { Prefs.shared.compact = compact; onCompactChanged?(compact) } }
-    @Published var opacity = Prefs.shared.opacity { didSet { Prefs.shared.opacity = opacity } }
-    @Published var theme = Prefs.shared.theme { didSet { Prefs.shared.theme = theme } }
-    @Published var cornerRadius = Prefs.shared.cornerRadius { didSet { Prefs.shared.cornerRadius = cornerRadius } }
-    @Published var showOriginal = Prefs.shared.showOriginal { didSet { Prefs.shared.showOriginal = showOriginal } }
+    var fontSize = CGFloat(Prefs.shared.fontSize) { didSet { Prefs.shared.fontSize = Double(fontSize) } }
+    var compact = Prefs.shared.compact { didSet { Prefs.shared.compact = compact; onCompactChanged?(compact) } }
+    var opacity = Prefs.shared.opacity { didSet { Prefs.shared.opacity = opacity } }
+    var theme = Prefs.shared.theme { didSet { Prefs.shared.theme = theme } }
+    var cornerRadius = Prefs.shared.cornerRadius { didSet { Prefs.shared.cornerRadius = cornerRadius } }
+    var showOriginal = Prefs.shared.showOriginal { didSet { Prefs.shared.showOriginal = showOriginal } }
 
     func resetAppearance() {
         theme = .ink
@@ -116,7 +117,7 @@ final class OverlayPanel: NSPanel, NSWindowDelegate {
                   styleMask: [.nonactivatingPanel, .borderless, .resizable],
                   backing: .buffered, defer: false)
         title = "Talkin"
-        isMovableByWindowBackground = true
+        isMovableByWindowBackground = false
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         hidesOnDeactivate = false

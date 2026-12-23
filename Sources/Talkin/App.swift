@@ -16,6 +16,7 @@ import SwiftUI
     private var timers: [Timer] = []
     private var signalSources: [DispatchSourceSignal] = []
     private var iconPhase = 0
+    private var menuOpen = false
     private var onboardingWindow: NSWindow?
     private var settingsWindow: NSWindow?
     private var stopping = false
@@ -186,7 +187,15 @@ import SwiftUI
     // MARK: menu
 
     nonisolated func menuNeedsUpdate(_ menu: NSMenu) {
-        MainActor.assumeIsolated { rebuild(menu) }
+        MainActor.assumeIsolated { if !menuOpen { rebuild(menu) } }
+    }
+
+    nonisolated func menuWillOpen(_ menu: NSMenu) {
+        MainActor.assumeIsolated { menuOpen = true }
+    }
+
+    nonisolated func menuDidClose(_ menu: NSMenu) {
+        MainActor.assumeIsolated { menuOpen = false }
     }
 
     private func rebuild(_ menu: NSMenu) {

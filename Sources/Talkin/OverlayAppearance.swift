@@ -31,7 +31,7 @@ enum OverlayTheme: String, CaseIterable {
 }
 
 struct OverlayAppearance: View {
-    @ObservedObject var model: OverlayModel
+    @Bindable var model: OverlayModel
 
     var body: some View {
         VStack(spacing: 14) {

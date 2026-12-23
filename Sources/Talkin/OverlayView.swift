@@ -1,7 +1,56 @@
 import SwiftUI
 
+private struct PanelDragArea: NSViewRepresentable {
+    final class DragView: NSView {
+        private var anchor = NSPoint.zero
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override var mouseDownCanMoveWindow: Bool { false }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .openHand)
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            anchor = event.locationInWindow
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let window else { return }
+            let pointer = window.convertPoint(toScreen: event.locationInWindow)
+            window.setFrameOrigin(NSPoint(x: pointer.x - anchor.x, y: pointer.y - anchor.y))
+        }
+    }
+
+    func makeNSView(context: Context) -> DragView { DragView() }
+    func updateNSView(_ view: DragView, context: Context) {}
+}
+
+private struct OverlayLanguageMenu: View {
+    let model: OverlayModel
+
+    var body: some View {
+        Menu {
+            Picker(L("对方说", "They speak"), selection: Binding(get: { model.remoteID }, set: { model.onLanguages?($0, model.myID) })) {
+                ForEach(Lang.all) { Text($0.name).tag($0.id) }
+            }
+            Picker(L("我说", "I speak"), selection: Binding(get: { model.myID }, set: { model.onLanguages?(model.remoteID, $0) })) {
+                ForEach(Lang.all) { Text($0.name).tag($0.id) }
+            }
+            Divider()
+            Button(L("交换语言", "Swap languages")) { model.onLanguages?(model.myID, model.remoteID) }
+        } label: {
+            Text(model.switching ? L("切换中", "Switching") : "\(model.remoteShort) → \(model.myShort)")
+                .font(.system(size: 12, weight: .semibold))
+        }
+        .menuStyle(.borderlessButton).fixedSize().disabled(model.starting || model.switching)
+        .padding(.horizontal, 8).frame(height: 25).background(model.theme.surface, in: Capsule())
+        .help(L("切换双方语言", "Change languages"))
+    }
+}
+
 struct OverlayView: View {
-    @ObservedObject var model: OverlayModel
+    let model: OverlayModel
     @State private var draft = ""
     @State private var editingAppearance = false
     private var theme: OverlayTheme { model.theme }
@@ -16,7 +65,7 @@ struct OverlayView: View {
             } else {
                 if !model.languageError.isEmpty { notice(model.languageError, color: theme.warning) }
                 if model.compact {
-                    compactCaption
+                    compactCaption.overlay { PanelDragArea() }
                 } else {
                     theme.rule.frame(height: 1)
                     if model.active { audioRoute }
@@ -41,9 +90,13 @@ struct OverlayView: View {
         HStack(spacing: 8) {
             Circle().fill(statusColor).frame(width: 7, height: 7)
             Text(status).font(.system(size: 12, weight: .medium)).lineLimit(1).foregroundStyle(theme.secondary)
+                .frame(minWidth: 62, alignment: .leading)
                 .help(model.active ? model.source : status).layoutPriority(1)
-            languageMenu
-            Spacer(minLength: 0)
+            OverlayLanguageMenu(model: model)
+            Capsule().fill(theme.text.opacity(0.22)).frame(width: 28, height: 4)
+                .frame(minWidth: 32, maxWidth: .infinity, maxHeight: .infinity)
+                .overlay { PanelDragArea() }
+                .help(L("拖动字幕窗", "Drag to move captions"))
             if model.speaking { Image(systemName: "speaker.wave.2.fill").foregroundStyle(theme.accent) }
             Button { model.translateMe.toggle() } label: {
                 let microphone = Label(L("翻译我的话", "Translate me"), systemImage: model.translateMe ? "mic.fill" : "mic.slash")
@@ -84,25 +137,6 @@ struct OverlayView: View {
             }
         }
         .frame(height: model.compact ? 38 : 46)
-    }
-
-    private var languageMenu: some View {
-        Menu {
-            Picker(L("对方说", "They speak"), selection: Binding(get: { model.remoteID }, set: { model.onLanguages?($0, model.myID) })) {
-                ForEach(Lang.all) { Text($0.name).tag($0.id) }
-            }
-            Picker(L("我说", "I speak"), selection: Binding(get: { model.myID }, set: { model.onLanguages?(model.remoteID, $0) })) {
-                ForEach(Lang.all) { Text($0.name).tag($0.id) }
-            }
-            Divider()
-            Button(L("交换语言", "Swap languages")) { model.onLanguages?(model.myID, model.remoteID) }
-        } label: {
-            Text(model.switching ? L("切换中", "Switching") : "\(model.remoteShort) → \(model.myShort)")
-                .font(.system(size: 12, weight: .semibold))
-        }
-        .menuStyle(.borderlessButton).fixedSize().disabled(model.starting || model.switching)
-        .padding(.horizontal, 8).frame(height: 25).background(theme.surface, in: Capsule())
-        .help(L("切换双方语言", "Change languages"))
     }
 
     private var status: String {
@@ -175,6 +209,7 @@ struct OverlayView: View {
                 Text(placeholder).font(.system(size: 14, weight: .medium))
             }
             .foregroundStyle(theme.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay { PanelDragArea() }
         } else {
             ScrollViewReader { proxy in
                 ScrollView {
