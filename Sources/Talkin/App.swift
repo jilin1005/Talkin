@@ -33,8 +33,8 @@ import SwiftUI
         model.onHide = { [weak self] in self?.panel.orderOut(nil) }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem.button?.image = MenuBarIcon.image(phase: 0, active: false)
-        statusItem.button?.toolTip = L("Talkin", "Talkin")
+        statusItem.button?.image = MenuBarIcon.idle
+        statusItem.button?.toolTip = "Talkin"
         let menu = NSMenu()
         menu.delegate = self
         statusItem.menu = menu
@@ -167,9 +167,10 @@ import SwiftUI
 
     private func animateIcon() {
         let moving = engine != nil && (model.remoteActive || model.speaking)
-        if moving { iconPhase += 1 }
-        let img = MenuBarIcon.image(phase: moving ? iconPhase : 0, active: engine != nil)
-        statusItem.button?.image = img
+        let pulse = moving && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        iconPhase = pulse ? (iconPhase + 1) % MenuBarIcon.frames.count : 0
+        let icon = engine == nil ? MenuBarIcon.idle : MenuBarIcon.frames[iconPhase]
+        if statusItem.button?.image !== icon { statusItem.button?.image = icon }
         let warn = engine != nil && (!model.captureConnected || !model.banner.isEmpty)
         statusItem.button?.title = warn ? " !" : ""
     }
@@ -407,33 +408,6 @@ import SwiftUI
             let others = [onboardingWindow, settingsWindow].compactMap { $0 }.filter { $0 !== closing && $0.isVisible }
             if others.isEmpty { NSApp.setActivationPolicy(.accessory) }
         }
-    }
-}
-
-/// Six bars, white half and "translated" half like the app icon; template image so it follows
-/// the menu bar's light/dark look. Bars ripple while someone is talking.
-enum MenuBarIcon {
-    static func image(phase: Int, active: Bool) -> NSImage {
-        let base: [CGFloat] = [6, 11, 8, 8, 11, 6]
-        let img = NSImage(size: NSSize(width: 22, height: 18), flipped: false) { _ in
-            NSColor.black.setFill()
-            var x: CGFloat = 2
-            for (i, h0) in base.enumerated() {
-                if i == 3 { x += 1.5 }
-                var h = h0
-                if phase > 0 { h = max(3, h0 * (0.55 + 0.45 * abs(sin(CGFloat(phase + i * 2) * 0.55)))) }
-                if !active { h = max(3, h0 * 0.8) }
-                let r = NSRect(x: x, y: 9 - h / 2, width: 2, height: h)
-                NSBezierPath(roundedRect: r, xRadius: 1, yRadius: 1).fill()
-                x += 3
-            }
-            if !active {
-                // idle: a little lower contrast so "on" is obvious at a glance
-            }
-            return true
-        }
-        img.isTemplate = true
-        return img
     }
 }
 

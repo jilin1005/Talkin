@@ -1,4 +1,8 @@
+<img src="Resources/Brand/icon-1024.png" alt="Talkin" width="96">
+
 # Talkin
+
+**[下载 Talkin v0.1.2 · macOS DMG](https://github.com/jilin1005/Talkin/releases/download/v0.1.2/Talkin-0.1.2-arm64.dmg)** · [所有版本](https://github.com/jilin1005/Talkin/releases) · Apple 芯片，macOS 26 及以上
 
 macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你说中文，Talkin 把译文读进虚拟麦克风。也可以只看字幕，自己开口回答。
 
@@ -6,18 +10,25 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 
 ## 安装
 
-适用于 Apple 芯片 Mac，macOS 26 或更高版本。**当前提供源码安装，不提供已通过 Apple 公证的双击安装包。** 旧版 `Talkin-0.1.0-arm64.zip` 是临时签名的测试包，如果系统提示无法验证，请勿关闭安全检查，改用下面的方式。
+1. 下载 [Talkin-0.1.2-arm64.dmg](https://github.com/jilin1005/Talkin/releases/download/v0.1.2/Talkin-0.1.2-arm64.dmg)，无需编译或安装开发工具。
+2. 双击打开磁盘映像，把 `Talkin.app` 拖到 `Applications`（应用程序）。升级前先退出旧版本。
+3. 在「应用程序」里打开 Talkin，点击菜单栏的「T × 文」图标。首次下载语言模型需要网络，按需授权麦克风和系统录音。
+
+> 此版本仅使用本地临时签名，尚未获得 Apple 公证。macOS 可能阻止打开。请勿关闭系统安全检查；也可以选择下方的源码构建方式。
+
+<details>
+<summary>可选：从源码构建</summary>
 
 1. 首次使用开发工具，在「终端」运行 `xcode-select --install`，等待安装完成。如果已有支持 macOS 26 SDK 的命令行工具或 Xcode，可跳过。不需要 Homebrew 或付费开发者账号。
 2. 确认信任本仓库后，在「终端」粘贴下面这一行，等待编译完成：
 
 ```sh
-(cd "$(mktemp -d)" && git clone --depth 1 --branch v0.1.1 https://github.com/jilin1005/Talkin.git && zsh Talkin/scripts/install.sh && open "$HOME/Applications/Talkin.app")
+(cd "$(mktemp -d)" && git clone --depth 1 --branch v0.1.2 https://github.com/jilin1005/Talkin.git && zsh Talkin/scripts/install.sh && open "$HOME/Applications/Talkin.app")
 ```
 
-也可以[下载 v0.1.1 源码 ZIP](https://github.com/jilin1005/Talkin/archive/refs/tags/v0.1.1.zip)，解压后在该文件夹的终端运行 `zsh scripts/install.sh`。安装脚本只在本机编译、检查本地签名并复制应用，不会更改系统安全设置。升级前先退出 Talkin，将原来的 `Talkin.app` 移到废纸篓；设置和会话记录不在应用包内。
+也可以[下载 v0.1.2 源码 ZIP](https://github.com/jilin1005/Talkin/archive/refs/tags/v0.1.2.zip)，解压后在该文件夹的终端运行 `zsh scripts/install.sh`。脚本安装到 `~/Applications/Talkin.app`，不会覆盖旧版本。
 
-安装后在访达按 `⌘⇧G`，输入 `~/Applications`，打开 Talkin。它在屏幕右上角的菜单栏运行。首次下载语言模型需要网络，麦克风和系统录音的授权提示属于正常现象。识别、翻译和合成使用 Apple 本机框架，无需 API Key。
+</details>
 
 ## 相比原版的变化
 
@@ -43,10 +54,10 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 
 ## 命令行与验证
 
-安装脚本不修改 `PATH`。如需在当前终端中使用命令行：
+DMG 安装后如需在当前终端中使用命令行，执行以下命令。源码安装时请将 `/Applications` 换成 `$HOME/Applications`。
 
 ```sh
-export PATH="$HOME/Applications/Talkin.app/Contents/MacOS:$PATH"
+export PATH="/Applications/Talkin.app/Contents/MacOS:$PATH"
 talkin doctor
 talkin langs
 talkin start --remote-lang en-US --my-lang zh-CN --app Chrome
@@ -61,6 +72,6 @@ talkin stop
 
 ## 维护者：分发应用包
 
-本地 `scripts/build-app.sh` 生成的临时签名应用只用于开发。向其他 Mac 分发二进制文件时，需要 [Developer ID Application 证书和 Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)。在钥匙串配置签名身份，通过 `xcrun notarytool store-credentials` 交互式保存公证凭据。将 `SIGN_IDENTITY` 设为完整的签名身份名称、`NOTARY_PROFILE` 设为钥匙串配置名称，然后运行 `scripts/notarize.sh`。
+运行 `scripts/build-dmg.sh` 生成 `dist/Talkin-<版本>-arm64.dmg` 和 SHA-256 校验文件。脚本会将磁盘映像挂载为只读，验证应用签名、版本、图标和「应用程序」快捷方式。未配置公证时，这些检查不代表 Gatekeeper 会放行。
 
-脚本会将签名应用提交给 Apple，获批后附加公证票据，重新打包并解压核验。仅在签名、票据、分发策略与 Gatekeeper 检查全部通过后，才输出 `dist/Talkin-<版本>-macOS.zip` 和校验文件，脚本不会自动上传到 GitHub。
+如需 [Developer ID 签名和 Apple 公证](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)，先通过 `xcrun notarytool store-credentials` 在钥匙串中保存凭据。将 `SIGN_IDENTITY` 和 `NOTARY_PROFILE` 分别设为签名身份全名和钥匙串配置名称，再运行 `scripts/build-dmg.sh`。此模式会依次签名和公证应用与磁盘映像，不会自动上传到 GitHub。

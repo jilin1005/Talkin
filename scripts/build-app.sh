@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 if [[ ${1:-} == --install ]]; then exec zsh scripts/install.sh; fi
 VERSION=$(grep -m1 'let version' Sources/Talkin/Main.swift | sed -E 's/.*"(.*)".*/\1/')
-BUILD=${BUILD_NUMBER:-19}
+BUILD=${BUILD_NUMBER:-20}
 swift build -c release
 APP=dist/Talkin.app
 rm -rf "$APP"
@@ -62,5 +62,5 @@ codesign "${sign_args[@]}" "$APP"
 codesign --verify --strict "$APP"
 echo "Built $APP ($VERSION build $BUILD)"
 if [[ $IDENTITY == - ]]; then
-  echo 'Local build only. Use scripts/notarize.sh for distribution.'
+  echo 'Ad-hoc signature only. This build is not notarized by Apple.'
 fi

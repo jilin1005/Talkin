@@ -5,24 +5,17 @@ import Speech
 import SwiftUI
 import Translation
 
-/// The app icon drawn in SwiftUI (so it shows the same mark when run outside the bundle).
 struct BrandMark: View {
     var size: CGFloat = 64
+    private static let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap(NSImage.init(contentsOf:))
+        ?? NSImage(contentsOfFile: "Resources/AppIcon.icns")
+
     var body: some View {
-        let hs: [CGFloat] = [80, 160, 250, 360, 300, 190, 110, 110, 190, 300, 360, 250, 160, 80]
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
-                .fill(LinearGradient(colors: [Color(red: 0.204, green: 0.212, blue: 0.31), Color(red: 0.043, green: 0.047, blue: 0.078)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-            HStack(spacing: size * 0.0155) {
-                ForEach(Array(hs.enumerated()), id: \.offset) { i, h in
-                    Capsule().fill(i < 7 ? Color.white : Palette.amber)
-                        .frame(width: size * 0.029, height: size * h / 824)
-                        .padding(.leading, i == 7 ? size * 0.0155 : 0)
-                }
-            }
+        if let icon = Self.icon {
+            Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
+        } else {
+            Image(nsImage: MenuBarIcon.idle).resizable().scaledToFit().frame(width: size, height: size)
         }
-        .frame(width: size, height: size)
     }
 }
 
