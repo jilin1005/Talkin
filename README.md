@@ -2,6 +2,8 @@
 
 # Talkin
 
+**[访问 Talkin 官网](https://jilin1005.github.io/Talkin/)** · [预览五种字幕主题](https://jilin1005.github.io/Talkin/#captions) · [安装指南](https://jilin1005.github.io/Talkin/#install)
+
 **[下载 Talkin v0.1.5 · macOS DMG](https://github.com/jilin1005/Talkin/releases/download/v0.1.5/Talkin-0.1.5-arm64.dmg)** · [所有版本](https://github.com/jilin1005/Talkin/releases) · Apple 芯片，macOS 26 及以上
 
 macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你说中文，Talkin 把译文读进虚拟麦克风。也可以只看字幕，自己开口回答。
