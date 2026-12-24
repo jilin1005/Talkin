@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import Carbon.HIToolbox
 import Combine
 import ScreenCaptureKit
@@ -30,6 +31,18 @@ let version = "preview"
         print("PASS: blocked preflight reports permission once without starting capture")
 
         _ = NSApplication.shared
+        try checkAudio()
+        for sample in CommandLine.arguments.dropFirst() {
+            var converter: AVAudioConverter?
+            var peak: Float = 0
+            try FileSource.stream(URL(fileURLWithPath: sample), realtime: false) { buffer in
+                guard let converted = CallOutput.convert(buffer, cache: &converter) else { return }
+                precondition(converted.format.sampleRate == 48000 && converted.format.channelCount == 1)
+                peak = max(peak, rms(converted))
+            }
+            precondition(peak > 0.00001)
+            print("PASS: 48 kHz mono conversion, peak RMS \(peak)")
+        }
         try checkMenuIcon()
         let model = OverlayModel()
         model.resetAppearance()
@@ -64,6 +77,47 @@ let version = "preview"
         print("PASS: five themes, compact and permission layouts, appearance settings round trip")
         checkDragging()
         try checkShortcuts()
+    }
+
+    @MainActor static func checkAudio() throws {
+        let temporary = AudioDevice(id: 1, name: "CADefaultDeviceAggregate-85952-14", uid: "temporary", inputs: 1, outputs: 2)
+        let loop = AudioDevice(id: 2, name: "BlackHole 2ch", uid: "bh", inputs: 2, outputs: 2)
+        let real = AudioDevice(id: 3, name: "Built-in Mic", uid: "BuiltInMicrophoneDevice", inputs: 1, outputs: 0)
+        let headset = AudioDevice(id: 4, name: "Headset", uid: "bt", inputs: 1, outputs: 2)
+        let devices = [temporary, loop, headset, real]
+        precondition(devices.filter(\.callOutput).map(\.id) == [loop.id])
+        precondition(Devices.microphone(named: temporary.name, devices: devices, defaultID: loop.id)?.id == real.id)
+        precondition(Devices.microphone(named: nil, devices: devices, defaultID: headset.id)?.id == headset.id)
+        for name in [loop.name, "Disconnected"] {
+            precondition(Devices.microphone(named: name, devices: devices, defaultID: real.id) == nil)
+        }
+        for language in ["zh-CN", "en-US"] {
+            let choices = Voice.choices(for: language)
+            let normal = choices.filter { !Voice.classic($0) }
+            precondition(!normal.isEmpty && choices.first == normal.first)
+            precondition(!choices.contains { $0.voiceTraits.contains(.isNoveltyVoice) })
+            precondition(Set(choices.map { "\($0.name)/\($0.language)/\($0.quality.rawValue)" }).count == choices.count)
+            if language == "zh-CN" { precondition(choices.allSatisfy { ["zh-CN", "zh-TW"].contains($0.language) }) }
+            print("PASS: \(language) \(normal.count) non-classic + \(choices.count - normal.count) classic voices, default \(choices.first!.name)")
+        }
+        let model = OverlayModel()
+        model.active = true
+        model.compact = false
+        model.setLanguages(remote: Lang.of("en-US"), mine: Lang.of("zh-CN"))
+        model.settingsTab = .audio
+        model.source = "Google Chrome"
+        precondition(!model.canPlay(requireListener: false) && model.delivery == .noOutput)
+        model.outputDevice = loop.name
+        precondition(!model.canPlay(requireListener: true) && model.delivery == .noListener)
+        try render(OverlayView(model: model), name: "disconnected", width: 520, height: 240)
+        try render(SettingsView(overlay: model).background(Color(nsColor: .windowBackgroundColor)), name: "audio", width: 720, height: 540)
+        model.updateListeners(["Chrome"])
+        precondition(model.delivery == .resend && !model.speaking && model.canPlay(requireListener: true))
+        model.delivery = .rendering
+        model.updateListeners([])
+        precondition(!model.canPlay(requireListener: true) && model.delivery == .noListener)
+        precondition(model.canPlay(requireListener: false))
+        print("PASS: device filtering, stale microphone, listener gate, reconnect and disconnect during synthesis")
     }
 
     @MainActor static func checkMenuIcon() throws {

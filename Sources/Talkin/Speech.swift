@@ -241,19 +241,25 @@ final class Voice {
     let rate: Float
 
     static func choices(for language: String) -> [AVSpeechSynthesisVoice] {
+        let mandarin = ["zh-CN", "zh-TW"]
         let available = AVSpeechSynthesisVoice.speechVoices().filter {
-            translationLang($0.language) == translationLang(language) && !$0.voiceTraits.contains(.isNoveltyVoice)
-                && !$0.identifier.hasPrefix("com.apple.eloquence.")
+            let matches = mandarin.contains(language) ? mandarin.contains($0.language) : translationLang($0.language) == translationLang(language)
+            return matches && !$0.voiceTraits.contains(.isNoveltyVoice)
                 && !$0.identifier.hasPrefix("com.apple.speech.synthesis.voice.")
+                && AVSpeechSynthesisVoice(identifier: $0.identifier) != nil
         }
-        func rank(_ item: AVSpeechSynthesisVoice) -> (Int, Int, Int, String, String) {
-            (-item.quality.rawValue, item.language == language ? 0 : 1,
+        func rank(_ item: AVSpeechSynthesisVoice) -> (Int, Int, Int, Int, String, String) {
+            (classic(item) ? 2 : item.identifier.hasPrefix("com.apple.voice.") ? 0 : 1, item.language == language ? 0 : 1, -item.quality.rawValue,
              item.identifier.contains("super-compact") ? 1 : 0, item.name, item.identifier)
         }
         var seen = Set<String>()
         return available.sorted { rank($0) < rank($1) }.filter {
             seen.insert("\($0.language):\($0.name):\($0.quality.rawValue)").inserted
         }
+    }
+
+    static func classic(_ voice: AVSpeechSynthesisVoice) -> Bool {
+        voice.identifier.hasPrefix("com.apple.eloquence.")
     }
 
     init(language: String, name: String?, rate: Double) {

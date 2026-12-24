@@ -189,8 +189,8 @@ final class CallOutput {
     let engine = AVAudioEngine()
     let tts = AVAudioPlayerNode()
     let mic = AVAudioPlayerNode()
-    let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
-    let deviceName: String
+    private static let format = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
+    let device: AudioDevice
     var micVolume: Float = 1.0
     var duckVolume: Float = 0.15
 
@@ -205,12 +205,12 @@ final class CallOutput {
     }
 
     init(device: AudioDevice) throws {
-        deviceName = device.name
+        self.device = device
         try engine.outputNode.auAudioUnit.setDeviceID(device.id)
         engine.attach(tts)
         engine.attach(mic)
-        engine.connect(tts, to: engine.mainMixerNode, format: format)
-        engine.connect(mic, to: engine.mainMixerNode, format: format)
+        engine.connect(tts, to: engine.mainMixerNode, format: Self.format)
+        engine.connect(mic, to: engine.mainMixerNode, format: Self.format)
         engine.prepare()
         try engine.start()
         tts.play()
@@ -219,9 +219,9 @@ final class CallOutput {
 
     /// Pass my live voice through to the call. Drops audio if the queue grows (clock drift).
     func passMic(_ buffer: AVAudioPCMBuffer) {
-        guard let out = convert(buffer, cache: &micConverter) else { return }
+        guard let out = Self.convert(buffer, cache: &micConverter) else { return }
         lock.lock()
-        if micQueuedFrames > Int64(format.sampleRate * 0.4) { lock.unlock(); return }
+        if micQueuedFrames > Int64(Self.format.sampleRate * 0.4) { lock.unlock(); return }
         micQueuedFrames += Int64(out.frameLength)
         lock.unlock()
         mic.scheduleBuffer(out) { [weak self] in
@@ -231,23 +231,24 @@ final class CallOutput {
     }
 
     /// Plays TTS buffers into the call; returns when playback finishes.
-    @MainActor func play(_ buffers: [AVAudioPCMBuffer]) async {
+    @MainActor func play(_ buffers: [AVAudioPCMBuffer]) async -> Bool {
         let converted = buffers.compactMap { b -> AVAudioPCMBuffer? in
             let key = b.format.description
             var c = ttsConverters[key]
             defer { ttsConverters[key] = c }
-            return convert(b, cache: &c)
+            return Self.convert(b, cache: &c)
         }
-        guard !converted.isEmpty, !Task.isCancelled else { return }
+        guard converted.contains(where: { rms($0) > 0.00001 }), !Task.isCancelled, engine.isRunning, tts.isPlaying else { return false }
         speaking = true
         mic.volume = duckVolume
         await withCheckedContinuation { (completion: CheckedContinuation<Void, Never>) in
             for buffer in converted.dropLast() { tts.scheduleBuffer(buffer, completionHandler: nil) }
             tts.scheduleBuffer(converted[converted.count - 1], completionCallbackType: .dataPlayedBack) { _ in completion.resume() }
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return false }
         mic.volume = micVolume
         speaking = false
+        return engine.isRunning && tts.isPlaying
     }
 
     @MainActor func interrupt() {
@@ -260,7 +261,7 @@ final class CallOutput {
 
     func stop() { engine.stop() }
 
-    private func convert(_ buffer: AVAudioPCMBuffer, cache: inout AVAudioConverter?) -> AVAudioPCMBuffer? {
+    static func convert(_ buffer: AVAudioPCMBuffer, cache: inout AVAudioConverter?) -> AVAudioPCMBuffer? {
         if buffer.format == format { return buffer }
         if cache == nil || cache?.inputFormat != buffer.format {
             cache = AVAudioConverter(from: buffer.format, to: format)

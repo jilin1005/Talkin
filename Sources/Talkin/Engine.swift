@@ -3,6 +3,33 @@ import AVFoundation
 import Foundation
 import NaturalLanguage
 
+enum Delivery: String, Codable {
+    case idle, noOutput, noListener, resend, translatingFailed, rendering, synthesisFailed, playing, playbackFailed, played
+
+    var failed: Bool {
+        switch self {
+        case .noOutput, .noListener, .resend, .translatingFailed, .synthesisFailed, .playbackFailed: return true
+        default: return false
+        }
+    }
+
+    func message(device: String?) -> String {
+        let target = device ?? L("虚拟麦克风", "virtual microphone")
+        switch self {
+        case .idle: return ""
+        case .noOutput: return L("未播报：请在声音设置中选择虚拟麦克风", "Not played: choose a virtual mic in Audio")
+        case .noListener: return L("未播报：请把通话软件的麦克风设为 \(target)，再重发", "Not played: select \(target) as your call mic and resend")
+        case .resend: return L("已接入，之前的译文未播报，请重新发送", "Connected. Previous translation not played; please resend")
+        case .translatingFailed: return L("翻译失败，请检查双方语言和模型", "Translation failed. Check languages and models")
+        case .rendering: return L("正在合成语音…", "Generating speech…")
+        case .synthesisFailed: return L("语音合成失败，请切换音色后重试", "Speech failed. Try another voice")
+        case .playing: return L("正在向 \(target) 播报", "Playing to \(target)")
+        case .playbackFailed: return L("播放失败，请检查 \(target) 后重新开始同传", "Playback failed. Check \(target) and restart")
+        case .played: return L("已播放到 \(target)", "Played to \(target)")
+        }
+    }
+}
+
 struct RunConfig {
     var remoteLocale = "en-GB"
     var myLocale = "zh-CN"
@@ -110,7 +137,6 @@ final class Engine {
     private func update(_ f: (inout Status) -> Void) { statusLock.lock(); f(&status); statusLock.unlock() }
     private var timers: [Timer] = []
     private var gateOn = true               // echo guard currently active
-    private var listeners: [String] = []    // apps reading the virtual mic right now
     private var ticks = 0
 
     init(_ cfg: RunConfig, model: OverlayModel) {
@@ -210,6 +236,12 @@ final class Engine {
         speechTask?.cancel()
         output?.interrupt()
         model.speaking = false
+        model.delivery = .idle
+    }
+
+    @MainActor private func canPlay() -> Bool {
+        model.updateListeners(currentListeners())
+        return model.canPlay(requireListener: cfg.speakOnlyWhenListened)
     }
 
     @MainActor private func startSpeech() {
@@ -217,18 +249,19 @@ final class Engine {
         speakQueue = continuation
         speechTask = Task { [weak self] in
             for await text in stream {
-                guard !Task.isCancelled, let self, let output = self.output else { break }
-                guard !self.cfg.speakOnlyWhenListened || !self.currentListeners().isEmpty else {
-                    self.model.notHeard = true
-                    continue
-                }
+                guard !Task.isCancelled, let self else { break }
+                guard self.canPlay(), let output = self.output else { continue }
+                self.model.delivery = .rendering
                 let buffers = await self.pair.voice.render(text)
                 guard !Task.isCancelled else { break }
-                guard !self.cfg.speakOnlyWhenListened || !self.currentListeners().isEmpty else { continue }
+                guard !buffers.isEmpty else { self.model.delivery = .synthesisFailed; continue }
+                guard self.canPlay() else { continue }
+                self.model.delivery = .playing
                 self.model.speaking = true
-                await output.play(buffers)
+                let played = await output.play(buffers)
                 guard !Task.isCancelled else { break }
                 self.model.speaking = false
+                self.model.delivery = played ? .played : .playbackFailed
             }
         }
     }
@@ -256,8 +289,11 @@ final class Engine {
         }
 
         // Output (virtual mic). Without it we run subtitles-only and show the English for me to read aloud.
-        let outDev = cfg.noOutput ? nil : (cfg.outputName.flatMap { Devices.find($0, output: true) } ?? Devices.blackHole())
-        if let outDev {
+        let outDev = cfg.outputName.flatMap { Devices.find($0, output: true) } ?? (cfg.outputName == nil ? Devices.blackHole() : nil)
+        if !cfg.noOutput, cfg.outputName != nil, outDev?.callOutput != true {
+            fail(L("译文输出不可用，请改选 BlackHole 2ch 后重新开始同传。", "Invalid output. Select BlackHole 2ch and restart interpreting."))
+        }
+        if !cfg.noOutput, let outDev, outDev.callOutput {
             do {
                 output = try CallOutput(device: outDev)
                 update { $0.outputDevice = outDev.name }
@@ -316,12 +352,16 @@ final class Engine {
         if let f = cfg.micFile {
             update { $0.micDevice = "file " + (f as NSString).lastPathComponent }
             playFile(f, after: cfg.micFileDelay) { [weak self] b in self?.mic.onBuffer?(b) }
-        } else { do {
-            try mic.start(device: micDev)
-            let n = micDev?.name ?? "default"; update { $0.micDevice = n }
-        } catch {
-            fail(L("无法打开麦克风（需要麦克风权限）：", "Can't open the microphone (needs Microphone permission): ") + error.localizedDescription)
-        } }
+        } else if let micDev {
+            do {
+                try mic.start(device: micDev)
+                update { $0.micDevice = micDev.name }
+            } catch {
+                fail(L("无法打开麦克风，请检查设备和权限：", "Check the microphone and permissions: ") + error.localizedDescription)
+            }
+        } else {
+            fail(L("麦克风不可用，请重新选择真实麦克风。仍可打字发送。", "Choose a connected physical microphone. You can still type."))
+        }
 
         refreshEnvironment()
         await MainActor.run {
@@ -432,8 +472,9 @@ final class Engine {
         model.meLive = ""
         guard model.translateMe, !zh.isEmpty else { return }
         Task { [languages = pair] in
-            guard let en = try? await languages.toRemote.translate(zh), !en.isEmpty,
-                  pair === languages, !closed, model.translateMe else { return }
+            let result = try? await languages.toRemote.translate(zh)
+            guard pair === languages, !closed, model.translateMe else { return }
+            guard let en = result, !en.isEmpty else { model.delivery = .translatingFailed; return }
             log.append(Entry(ts: Date(), dir: "me", src: zh, dst: en))
             update { $0.meLines += 1; $0.lastMe = en }
             model.add(Line(mine: true, original: zh, translated: en))
@@ -449,7 +490,10 @@ final class Engine {
             let detected = NLLanguageRecognizer.dominantLanguage(for: text)?.rawValue ?? ""
             let alreadyRemote = translationLang(detected) == translationLang(languages.remote.id)
             if translate && !alreadyRemote {
-                guard let t = try? await languages.toRemote.translate(text) else { return }
+                guard let t = try? await languages.toRemote.translate(text), !t.isEmpty else {
+                    if pair === languages && !stopping { model.delivery = .translatingFailed }
+                    return
+                }
                 translated = t
             }
             guard pair === languages, !stopping else { return }
@@ -479,25 +523,22 @@ final class Engine {
     }
 
     /// Who is reading the virtual mic, and whether headphones decide the echo guard.
-    private func refreshEnvironment() {
-        let l = currentListeners()
+    @MainActor private func refreshEnvironment() {
+        let listeners = currentListeners()
         let gate: Bool
         switch cfg.echoGuard {
         case "on": gate = true
         case "off": gate = false
         default: gate = !Devices.headphonesActive()
         }
-        gateLock.lock(); listeners = l; gateOn = gate; gateLock.unlock()
-        Task { @MainActor in
-            if self.model.listeners != l { self.model.listeners = l }
-            if !l.isEmpty, self.model.notHeard { self.model.notHeard = false }
-            if self.model.echoGuard != gate { self.model.echoGuard = gate }
-        }
+        gateLock.lock(); gateOn = gate; gateLock.unlock()
+        model.updateListeners(listeners)
+        if model.echoGuard != gate { model.echoGuard = gate }
     }
 
     private func currentListeners() -> [String] {
-        guard let out = output, let dev = Devices.all().first(where: { $0.name == out.deviceName }) else { return [] }
-        return Devices.listeners(of: dev)
+        guard let output else { return [] }
+        return Devices.listeners(of: output.device)
     }
 
     @objc @MainActor private func writeStatus() {
@@ -508,6 +549,8 @@ final class Engine {
             $0.remoteLanguage = pair.remote.id
             $0.myLanguage = pair.mine.id
             $0.languageError = model.languageError.isEmpty ? nil : model.languageError
+            $0.listeners = model.listeners
+            $0.delivery = model.delivery
             $0.write()
         }
     }

@@ -41,8 +41,21 @@ struct Line: Identifiable {
     var outputDevice: String?       // virtual mic we speak into, nil = subtitles only
     var listeners: [String] = []    // meeting apps reading that virtual mic
     var captureFailure: CaptureFailure?
-    var notHeard = false            // a translation wasn't spoken because nobody listens
+    var delivery: Delivery = .idle
+    var onAudioSettings: (() -> Void)?
     var echoGuard = true
+
+    func updateListeners(_ apps: [String]) {
+        if listeners != apps { listeners = apps }
+        if !apps.isEmpty, delivery == .noListener { delivery = .resend }
+        if apps.isEmpty, delivery == .resend { delivery = .noListener }
+    }
+
+    func canPlay(requireListener: Bool) -> Bool {
+        guard outputDevice != nil else { delivery = .noOutput; return false }
+        if requireListener && listeners.isEmpty { delivery = .noListener; return false }
+        return true
+    }
 
     /// What the user toggles is remembered; what a session sets from CLI flags (--subtitles-only)
     /// is not — `persist` is off while a session applies its config.
@@ -93,12 +106,13 @@ struct Line: Identifiable {
         remoteLivePreview = ""
         meLive = ""
         languageError = ""
+        delivery = .idle
     }
 
     func resetForSession(remote: Lang, mine: Lang, translateMe: Bool) {
         let apply = {
             self.lines = []
-            self.banner = ""; self.listeners = []; self.outputDevice = nil; self.notHeard = false
+            self.banner = ""; self.listeners = []; self.outputDevice = nil
             self.captureFailure = nil; self.speaking = false; self.remoteActive = false
             self.setLanguages(remote: remote, mine: mine)
             self.persist = false

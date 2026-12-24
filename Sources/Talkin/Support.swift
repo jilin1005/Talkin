@@ -162,6 +162,8 @@ struct Status: Codable {
     var remoteLanguage: String?
     var myLanguage: String?
     var languageError: String?
+    var listeners: [String]?
+    var delivery: Delivery?
 
     static func read() -> Status? {
         let dec = JSONDecoder(); dec.dateDecodingStrategy = .iso8601

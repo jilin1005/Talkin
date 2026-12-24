@@ -8,6 +8,9 @@ struct AudioDevice {
     let uid: String
     let inputs: Int
     let outputs: Int
+    var temporary: Bool { name.hasPrefix("CADefaultDeviceAggregate") || uid.hasPrefix("CADefaultDeviceAggregate") }
+    var physicalInput: Bool { inputs > 0 && !isVirtual && !temporary }
+    var callOutput: Bool { inputs > 0 && outputs > 0 && isVirtual && !temporary }
     /// Loopback-style devices: what the meeting app should pick as its microphone.
     var isVirtual: Bool {
         ["blackhole", "hushpiece", "loopback", "soundflower", "vb-cable", "virtual"].contains { name.localizedCaseInsensitiveContains($0) }
@@ -34,17 +37,17 @@ enum Devices {
 
     /// Case-insensitive substring match on the device name.
     static func find(_ name: String, output: Bool) -> AudioDevice? {
-        all().first { $0.name.localizedCaseInsensitiveContains(name) && (output ? $0.outputs > 0 : $0.inputs > 0) }
+        let candidates = all().filter { output ? $0.outputs > 0 : $0.inputs > 0 }
+        return candidates.first { $0.name == name } ?? candidates.first { $0.name.localizedCaseInsensitiveContains(name) }
     }
 
-    /// The virtual mic we speak into: our own driver first, then any other loopback device.
-    static func blackHole() -> AudioDevice? {
-        let v = all().filter { $0.isVirtual && $0.outputs > 0 && $0.inputs > 0 }
-        return v.first { $0.name.localizedCaseInsensitiveContains("hushpiece") } ?? v.first
+    static func blackHole() -> AudioDevice? { virtualOutputs().first }
+
+    static func virtualOutputs() -> [AudioDevice] {
+        all().filter(\.callOutput).sorted { ($0.name != "BlackHole 2ch" ? 1 : 0, $0.name) < ($1.name != "BlackHole 2ch" ? 1 : 0, $1.name) }
     }
 
-    static func inputs() -> [AudioDevice] { all().filter { $0.inputs > 0 && !$0.isVirtual } }
-    static func outputs() -> [AudioDevice] { all().filter { $0.outputs > 0 } }
+    static func inputs() -> [AudioDevice] { all().filter(\.physicalInput) }
 
     /// Apps (other than us) currently recording from `device` — i.e. the meeting app that picked
     /// the virtual mic. Uses the Core Audio process list (macOS 14.4+).
@@ -67,10 +70,22 @@ enum Devices {
             var ds: UInt32 = 0
             guard AudioObjectGetPropertyDataSize(p, &a, 0, nil, &ds) == noErr, ds > 0 else { continue }
             var devs = [AudioObjectID](repeating: 0, count: Int(ds) / MemoryLayout<AudioObjectID>.size)
-            guard AudioObjectGetPropertyData(p, &a, 0, nil, &ds, &devs) == noErr, devs.contains(device.id) else { continue }
+            guard AudioObjectGetPropertyData(p, &a, 0, nil, &ds, &devs) == noErr,
+                  devs.contains(where: { $0 == device.id || aggregate($0, contains: device.id) }) else { continue }
             names.append(appName(pid))
         }
         return Array(Set(names)).sorted()
+    }
+
+    private static func aggregate(_ id: AudioObjectID, contains device: AudioObjectID) -> Bool {
+        var address = AudioObjectPropertyAddress(mSelector: kAudioAggregateDevicePropertyActiveSubDeviceList,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+        var size: UInt32 = 0
+        guard id != 0, AudioObjectHasProperty(id, &address),
+              AudioObjectGetPropertyDataSize(id, &address, 0, nil, &size) == noErr, size > 0 else { return false }
+        var members = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard AudioObjectGetPropertyData(id, &address, 0, nil, &size, &members) == noErr, members.contains(device) else { return false }
+        return members.allSatisfy { $0 == device || channels($0, kAudioObjectPropertyScopeInput) == 0 }
     }
 
     /// Friendly name for a pid; helper processes map to their owning app ("企业微信·会议" → as-is).
@@ -119,11 +134,15 @@ enum Devices {
     /// unless that is a virtual device (user may have set BlackHole as default), in which
     /// case the first physical input.
     static func microphone(named: String?) -> AudioDevice? {
-        if let named { return find(named, output: false) }
-        let devs = all()
-        let def = defaultDevice(input: true)
-        if let d = devs.first(where: { $0.id == def && $0.inputs > 0 && !$0.isVirtual }) { return d }
-        return devs.first { $0.inputs > 0 && !$0.isVirtual }
+        microphone(named: named, devices: inputs(), defaultID: defaultDevice(input: true))
+    }
+
+    static func microphone(named: String?, devices: [AudioDevice], defaultID: AudioDeviceID) -> AudioDevice? {
+        let physical = devices.filter(\.physicalInput)
+        if let named, !named.isEmpty, !named.hasPrefix("CADefaultDeviceAggregate") {
+            return physical.first { $0.name == named } ?? physical.first { $0.name.localizedCaseInsensitiveContains(named) }
+        }
+        return physical.first { $0.id == defaultID } ?? physical.first { $0.uid == "BuiltInMicrophoneDevice" } ?? physical.first
     }
 
     private static func stringProp(_ id: AudioObjectID, _ sel: AudioObjectPropertySelector) -> String? {

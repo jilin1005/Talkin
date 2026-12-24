@@ -20,7 +20,8 @@ import SwiftUI
 
     init() {
         remoteApp = p.remoteApp ?? ""
-        micName = p.micName ?? ""; outputName = p.outputName ?? ""
+        micName = p.micName?.hasPrefix("CADefaultDeviceAggregate") == true ? "" : p.micName ?? ""
+        outputName = p.outputName ?? ""
         rate = p.rate; passthrough = p.passthrough; echoGuard = p.echoGuard
         speakOnlyWhenListened = p.speakOnlyWhenListened
         launchAtLogin = SMAppService.mainApp.status == .enabled
@@ -61,9 +62,32 @@ import SwiftUI
 
 enum SettingsTab: Hashable { case general, audio, subtitles, shortcuts, records, advanced }
 
+private struct CallConnection: View {
+    let model: OverlayModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let device = model.outputDevice {
+                if model.listeners.isEmpty {
+                    Label(L("未检测到通话软件使用 \(device)", "No app detected using \(device)"), systemImage: "mic.slash").foregroundStyle(.orange)
+                } else {
+                    Label(L("正在读取 \(device)：", "Reading \(device): ") + model.listeners.joined(separator: ", "), systemImage: "checkmark.circle").foregroundStyle(.green)
+                }
+            } else {
+                Label(L("本次同传没有语音输出，请选好设备后重新开始", "No voice output. Choose a device and restart interpreting."), systemImage: "speaker.slash").foregroundStyle(.orange)
+            }
+            if model.delivery != .idle && model.delivery != .noOutput {
+                Text(model.delivery.message(device: model.outputDevice)).font(.caption).foregroundStyle(model.delivery.failed ? Color.orange : .secondary)
+            }
+        }
+    }
+}
+
 struct SettingsView: View {
     @Bindable var overlay: OverlayModel
     @StateObject private var s = SettingsModel()
+    @State private var inputs = Devices.inputs()
+    @State private var outputs = Devices.virtualOutputs()
 
     var body: some View {
         VStack(spacing: 12) {
@@ -123,8 +147,43 @@ struct SettingsView: View {
         .formStyle(.grouped)
     }
 
+    private func refreshDevices() {
+        inputs = Devices.inputs()
+        outputs = Devices.virtualOutputs()
+    }
+
     private var audio: some View {
-        Form {
+        let automatic = Devices.microphone(named: nil, devices: inputs, defaultID: Devices.defaultDevice(input: true))?.name
+        let target = s.outputName.isEmpty ? outputs.first?.name : outputs.first { $0.name == s.outputName }?.name
+        let missing = L("未找到设备", "Not available")
+        return Form {
+            Section(L("让对方听到译文", "Send translations to the call")) {
+                HStack {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let target {
+                            Text(L("通话软件或网站里的麦克风选 \(target)", "In your call or website, select \(target) as the microphone")).bold()
+                            Text(L("扬声器选耳机。切换后若没接入，刷新网页或重新加入通话。", "Use headphones for output. Reload the page or rejoin if needed."))
+                        } else if outputs.isEmpty {
+                            Text(L("未找到虚拟麦克风，目前只能看字幕", "No virtual microphone. Captions only.")).foregroundStyle(.orange)
+                            Text(Doctor.virtualMicFix).textSelection(.enabled)
+                        } else {
+                            Text(L("原来的输出不能用于通话，请重新选择虚拟麦克风。", "Choose a virtual microphone instead of the previous output.")).foregroundStyle(.orange)
+                        }
+                    }
+                    Spacer()
+                    Button(L("使用推荐设备", "Use recommended devices")) {
+                        s.micName = ""
+                        s.outputName = outputs.first?.name ?? ""
+                        s.passthrough = false
+                        s.echoGuard = "auto"
+                    }
+                    .disabled(outputs.isEmpty || automatic == nil)
+                    .help(L("自动选择真实麦克风，优先 BlackHole 2ch，关闭原声，自动保护回声。", "Automatic physical mic, prefer BlackHole 2ch, original audio off, automatic echo guard."))
+                    Button(action: refreshDevices) { Image(systemName: "arrow.clockwise") }.help(L("刷新设备", "Refresh devices"))
+                }
+                if overlay.active { CallConnection(model: overlay) }
+                Toggle(L("翻译我的话（打字发送不需要开启）", "Translate my microphone (not required for typing)"), isOn: $overlay.translateMe)
+            }
             Section(L("语言", "Languages")) {
                 Picker(L("我说", "I speak"), selection: Binding(get: { overlay.myID }, set: { overlay.onLanguages?(overlay.remoteID, $0) })) { ForEach(Lang.all) { Text($0.name).tag($0.id) } }
                 Picker(L("对方说", "They speak"), selection: Binding(get: { overlay.remoteID }, set: { overlay.onLanguages?($0, overlay.myID) })) { ForEach(Lang.all) { Text($0.name).tag($0.id) } }
@@ -132,19 +191,24 @@ struct SettingsView: View {
                 if !overlay.languageError.isEmpty { Text(overlay.languageError).foregroundStyle(.orange) }
             }
             .disabled(overlay.switching || overlay.starting)
-            voiceSection
-            Section(L("音频设备与原声（下次开始时生效）", "Devices and original audio (next session)")) {
-                Picker(L("只听这个软件", "Listen to"), selection: $s.remoteApp) {
+            Section(L("Talkin 的设备（修改后结束并重新开始同传）", "Talkin devices (restart interpreting to apply)")) {
+                Picker(L("我的真实麦克风", "My physical microphone"), selection: $s.micName) {
+                    Text(L("自动", "Automatic") + " · " + (automatic ?? missing)).tag("")
+                    if !s.micName.isEmpty && !inputs.contains(where: { $0.name == s.micName }) {
+                        Text("\(missing) · \(s.micName)").tag(s.micName)
+                    }
+                    ForEach(inputs, id: \.uid) { Text($0.name).tag($0.name) }
+                }
+                Picker(L("译文送到（虚拟麦克风）", "Send to virtual microphone"), selection: $s.outputName) {
+                    Text(L("自动", "Automatic") + " · " + (outputs.first?.name ?? missing)).tag("")
+                    if !s.outputName.isEmpty && target == nil {
+                        Text(L("不可用 · ", "Unavailable · ") + s.outputName).tag(s.outputName)
+                    }
+                    ForEach(outputs, id: \.uid) { Text($0.name).tag($0.name) }
+                }
+                Picker(L("对方声音来源（仅影响字幕）", "Incoming audio for captions"), selection: $s.remoteApp) {
                     Text(L("全部系统声音", "All system audio")).tag("")
                     ForEach(runningApps(), id: \.self) { Text($0).tag($0) }
-                }
-                Picker(L("我的麦克风", "My microphone"), selection: $s.micName) {
-                    Text(L("自动（系统默认，跳过虚拟麦克风）", "Automatic (system default, skipping virtual devices)")).tag("")
-                    ForEach(Devices.inputs(), id: \.uid) { Text($0.name).tag($0.name) }
-                }
-                Picker(L("译文送到", "Send translation to"), selection: $s.outputName) {
-                    Text(L("自动（虚拟麦克风）", "Automatic (virtual microphone)")).tag("")
-                    ForEach(Devices.outputs(), id: \.uid) { Text($0.name).tag($0.name) }
                 }
                 Toggle(L("同时送出我的原声（播报译文时自动压低）", "Also send my own voice (ducked while the translation plays)"), isOn: $s.passthrough)
                 Picker(L("回声保护", "Echo guard"), selection: $s.echoGuard) {
@@ -153,17 +217,27 @@ struct SettingsView: View {
                     Text(L("一直关", "Always off")).tag("off")
                 }
             }
+            voiceSection
         }
         .formStyle(.grouped)
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshDevices() }
     }
 
     private var voiceSection: some View {
-        Section(L("译文语音", "Translation voice")) {
+        Section(L("对方听到的音色 · \(overlay.remoteName)", "Voice for the other person · \(overlay.remoteName)")) {
             Picker(L("语音", "Voice"), selection: Binding(get: { s.voiceID }, set: { s.voiceID = $0; s.applyVoice(overlay.remoteID) })) {
                 Text(L("自动", "Automatic") + " · " + (s.voices.first?.name ?? overlay.remoteName)).tag("")
-                ForEach(s.voices, id: \.identifier) { voice in
+                ForEach(s.voices.filter { !Voice.classic($0) }, id: \.identifier) { voice in
                     let quality = voice.quality == .premium ? "Premium" : voice.quality == .enhanced ? "Enhanced" : L("标准", "Standard")
                     Text("\(voice.name) · \(voice.language) · \(quality)").tag(voice.identifier)
+                }
+                let classic = s.voices.filter(Voice.classic)
+                if !classic.isEmpty {
+                    Section(L("经典合成音", "Classic synthesizer")) {
+                        ForEach(classic, id: \.identifier) { voice in
+                            Text("\(voice.name) · \(voice.language) · " + L("经典", "Classic")).tag(voice.identifier)
+                        }
+                    }
                 }
             }
             HStack {
@@ -172,7 +246,7 @@ struct SettingsView: View {
                     if !editing { s.applyVoice(overlay.remoteID) }
                 }
                 Text(String(format: "%.2f×", s.rate)).monospacedDigit().frame(width: 50)
-                Button(L("试听", "Preview")) { s.preview(overlay.remoteID) }
+                Button(L("本机试听", "Local preview")) { s.preview(overlay.remoteID) }
             }
             Text(L("更多音色：系统设置 → 辅助功能 → 朗读与语音。下载增强或优质语音后切回此处。", "Download Enhanced or Premium voices in System Settings → Accessibility → Read & Speak, then return here."))
                 .font(.caption).foregroundStyle(.secondary)

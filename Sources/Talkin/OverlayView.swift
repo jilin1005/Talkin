@@ -64,6 +64,7 @@ struct OverlayView: View {
             } else {
                 if !model.languageError.isEmpty { notice(model.languageError, color: theme.warning) }
                 if model.compact {
+                    if model.active && model.delivery.failed { audioRoute }
                     compactCaption.overlay { PanelDragArea() }
                 } else {
                     theme.rule.frame(height: 1)
@@ -167,25 +168,29 @@ struct OverlayView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    private var routeMessage: String {
+        if model.delivery.failed { return model.delivery.message(device: model.outputDevice) }
+        guard let output = model.outputDevice else { return L("仅字幕 · 点此设置虚拟麦克风", "Captions only · Set up virtual mic") }
+        if model.listeners.isEmpty { return L("请将通话软件的麦克风设为 \(output)", "Set your call microphone to \(output)") }
+        let apps = model.listeners.joined(separator: ", ")
+        return model.delivery == .idle ? "\(output) → \(apps)" : model.delivery.message(device: output) + " · " + apps
+    }
+
     private var audioRoute: some View {
-        HStack(spacing: 10) {
-            Label(model.source, systemImage: "waveform").foregroundStyle(theme.secondary)
-            Spacer(minLength: 0)
-            if let output = model.outputDevice {
-                if model.listeners.isEmpty {
-                    Label(L("未接入 \(output) · 仅字幕", "\(output) not connected · captions only"), systemImage: "speaker.slash")
-                        .foregroundStyle(theme.warning)
-                } else {
-                    Label(model.listeners.joined(separator: ", ") + " · " + output, systemImage: "speaker.wave.2")
-                        .foregroundStyle(theme.secondary)
+        let warning = model.delivery.failed || model.outputDevice == nil || model.listeners.isEmpty
+        return Button { model.onAudioSettings?() } label: {
+            HStack(spacing: 8) {
+                if !model.compact {
+                    Label(model.source, systemImage: "waveform").foregroundStyle(theme.secondary)
+                    Spacer(minLength: 0)
                 }
-            } else {
-                Label(L("仅字幕", "Captions only"), systemImage: "captions.bubble").foregroundStyle(theme.secondary)
+                Label(routeMessage, systemImage: warning ? "exclamationmark.triangle" : "speaker.wave.2")
+                    .foregroundStyle(warning ? theme.warning : theme.accent).layoutPriority(1)
+                Image(systemName: "chevron.right").foregroundStyle(theme.secondary)
             }
-            Image(systemName: model.echoGuard ? "speaker.wave.2" : "headphones")
-                .foregroundStyle(theme.secondary).help(model.echoGuard ? L("回声保护已开", "Echo guard on") : L("回声保护已关", "Echo guard off"))
+            .font(.system(size: 11)).lineLimit(1).frame(height: model.compact ? 18 : 27).contentShape(Rectangle())
         }
-        .font(.system(size: 11)).lineLimit(1).frame(height: 27)
+        .buttonStyle(.plain).help(routeMessage + L(" · 打开语言与声音", " · Open Audio"))
     }
 
     private func notice(_ message: String, color: Color) -> some View {
@@ -287,7 +292,7 @@ struct OverlayView: View {
     private func send() {
         let message = model.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard model.active, !message.isEmpty else { return }
-        model.draft = ""
+        if model.outputDevice != nil && !model.listeners.isEmpty { model.draft = "" }
         model.onType?(message)
     }
 

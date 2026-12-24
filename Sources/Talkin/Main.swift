@@ -2,7 +2,7 @@ import AppKit
 import AVFoundation
 import Foundation
 
-let version = "0.1.5"
+let version = "0.1.6"
 
 let usageZh = """
 Talkin \(version) — 本机双向会议同传，识别、翻译、发音都在这台 Mac 上完成
@@ -297,7 +297,8 @@ func tts(_ a: Args) async {
     do {
         let out = try CallOutput(device: dev)
         print("playing to \(dev.name)…")
-        await out.play(bufs)
+        let played = await out.play(bufs)
         out.stop()
+        if !played { print(L("音频播放失败", "Audio playback failed")); exit(1) }
     } catch { print(L("失败：", "Failed: ") + "\(error)"); exit(1) }
 }

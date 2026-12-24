@@ -4,7 +4,7 @@
 
 **[访问 Talkin 官网](https://jilin1005.github.io/Talkin/)** · [预览五种字幕主题](https://jilin1005.github.io/Talkin/#captions) · [安装指南](https://jilin1005.github.io/Talkin/#install)
 
-**[下载 Talkin v0.1.5 · macOS DMG](https://github.com/jilin1005/Talkin/releases/download/v0.1.5/Talkin-0.1.5-arm64.dmg)** · [所有版本](https://github.com/jilin1005/Talkin/releases) · Apple 芯片，macOS 26 及以上
+**[下载 Talkin v0.1.6 · macOS DMG](https://github.com/jilin1005/Talkin/releases/download/v0.1.6/Talkin-0.1.6-arm64.dmg)** · [所有版本](https://github.com/jilin1005/Talkin/releases) · Apple 芯片，macOS 26 及以上
 
 macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你说中文，Talkin 把译文读进虚拟麦克风。也可以只看字幕，自己开口回答。
 
@@ -24,7 +24,7 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 
 ## 安装
 
-1. 下载 [Talkin-0.1.5-arm64.dmg](https://github.com/jilin1005/Talkin/releases/download/v0.1.5/Talkin-0.1.5-arm64.dmg)，无需编译或安装开发工具。
+1. 下载 [Talkin-0.1.6-arm64.dmg](https://github.com/jilin1005/Talkin/releases/download/v0.1.6/Talkin-0.1.6-arm64.dmg)，无需编译或安装开发工具。
 2. 双击打开磁盘映像，把 `Talkin.app` 拖到 `Applications`（应用程序）。升级前先退出旧版本。
 3. 在「应用程序」里打开 Talkin，点击菜单栏的「T × 文」图标。首次下载语言模型需要网络，按需授权麦克风和系统录音。
 
@@ -37,10 +37,10 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 2. 确认信任本仓库后，在「终端」粘贴下面这一行，等待编译完成：
 
 ```sh
-(cd "$(mktemp -d)" && git clone --depth 1 --branch v0.1.5 https://github.com/jilin1005/Talkin.git && zsh Talkin/scripts/install.sh && open "$HOME/Applications/Talkin.app")
+(cd "$(mktemp -d)" && git clone --depth 1 --branch v0.1.6 https://github.com/jilin1005/Talkin.git && zsh Talkin/scripts/install.sh && open "$HOME/Applications/Talkin.app")
 ```
 
-也可以[下载 v0.1.5 源码 ZIP](https://github.com/jilin1005/Talkin/archive/refs/tags/v0.1.5.zip)，解压后在该文件夹的终端运行 `zsh scripts/install.sh`。脚本安装到 `~/Applications/Talkin.app`，不会覆盖旧版本。
+也可以[下载 v0.1.6 源码 ZIP](https://github.com/jilin1005/Talkin/archive/refs/tags/v0.1.6.zip)，解压后在该文件夹的终端运行 `zsh scripts/install.sh`。脚本安装到 `~/Applications/Talkin.app`，不会覆盖旧版本。
 
 </details>
 
@@ -77,7 +77,7 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 
 - **减少静音刷屏**：使用 Apple SpeechDetector 检测人声。对「あ、啊、嗯、uh」等短时间连续重复的语气词去重，不直接屏蔽单字回答。
 - **通话中切语言**：点击字幕窗顶部的 `英 → 中`，修改「对方说」「我说」或交换语言。菜单栏和设置页也能切换。新模型准备好后才替换旧模型，保留历史字幕，停止旧语言的待播语音。缺模型时保持原语言。
-- **精简音色**：过滤 Wobble 等趣味音色和老式合成音，优先使用已安装的高质量声音。按语言记住音色 ID，试听和实际播报共用同一套选择逻辑。选择后下一句生效。
+- **按对方语言选择音色**：默认优先常规系统语音，过滤 Wobble 等趣味音色。v0.1.6 起，普通话也能选择台湾地区的中文音色，经典合成音单独列出。按语言记住选择，下一句生效。
 - **默认只送译文**：不混入自己的原声。需要混合输出时，在「设置 → 语言与声音」开启原声，下次开始时生效。
 - **字幕窗快捷操作**：可直接开始同传，点橡皮擦清空已显示的字幕和输入框。清屏不会删除本地会话记录。
 
@@ -90,6 +90,19 @@ macOS 菜单栏双向同传工具。对方说外语，你看双语字幕；你�
 5. 在「语言与声音」里试听。若只有标准音色，在「系统设置 → 辅助功能 → 朗读与语音」中下载增强或优质声音，再返回 Talkin。可用音色取决于系统、语言和已下载的语音包。
 
 > 关闭「翻译我的话」不会自动打开原声直通。如果浏览器使用虚拟麦克风且原声直通关闭，对方不会听到你说话。需要直接说话时请切回真实麦克风。
+
+### 有字幕，但对方听不到译文？
+
+例如你说中文、对方说英语：Talkin 把你的中文语音或文字翻成英文，读到 BlackHole；浏览器必须把 BlackHole 当作麦克风，才能接到这段声音。
+
+| 在哪里设置 | 选择什么 |
+| --- | --- |
+| Talkin → 设置 → 语言与声音 | 我说：中文（普通话）；对方说：英语；开启「翻译我的话」 |
+| Talkin 的麦克风 / 译文送到 | 真实麦克风 / BlackHole 2ch。关闭原声，回声保护选自动。v0.1.6 可点「使用推荐设备」 |
+| Chrome → 设置 → 隐私和安全 → 网站设置 → 麦克风 | 选 BlackHole 2ch。如果通话网页有自己的设备选择，也选 BlackHole 2ch，允许网站使用麦克风并取消静音 |
+| 通话软件和 Mac 的扬声器 | 选耳机或内建扬声器，不要选 BlackHole |
+
+修改后刷新通话网页，结束并重新开始同传。v0.1.6 起可点浮窗上的音频状态打开设置。确认正在读取 BlackHole 的是你的通话应用，再打字发送一句。未接入时默认不播报，接入后请手动重发。显示「已播放到 BlackHole」只代表本机输出完成；请再看通话软件的输入电平或让对方确认。「本机试听」不是通话测试。
 
 ## 本地数据
 

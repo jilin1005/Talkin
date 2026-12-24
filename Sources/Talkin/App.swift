@@ -34,6 +34,10 @@ import SwiftUI
         model.onType = { [weak self] t in self?.engine?.typed(t) }
         model.onStop = { [weak self] in self?.stopSession() }
         model.onHide = { [weak self] in self?.panel.orderOut(nil) }
+        model.onAudioSettings = { [weak self] in
+            self?.model.settingsTab = .audio
+            self?.showSettingsWindow()
+        }
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = MenuBarIcon.idle
