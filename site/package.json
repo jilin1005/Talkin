@@ -1,0 +1,10 @@
+{
+  "name": "talkin-stage",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "esbuild scene.js --bundle --minify --format=esm --target=safari16,chrome110 --supported:template-literal=false --outfile=../docs/stage.js"
+  },
+  "dependencies": { "three": "0.188.0" },
+  "devDependencies": { "esbuild": "0.28.2" }
+}

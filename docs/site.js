@@ -29,11 +29,3 @@ copyButton.addEventListener('click', async () => {
   }
   setTimeout(() => { label.textContent = '复制安装提示词'; }, 3400);
 });
-for (const track of document.querySelectorAll('.bars')) {
-  for (let index = 0; index < 39; index++) {
-    const bar = document.createElement('i');
-    bar.style.height = (4 + Math.random() * 26) + 'px';
-    bar.style.animationDelay = -Math.random() * 3 + 's';
-    track.append(bar);
-  }
-}

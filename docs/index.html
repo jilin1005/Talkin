@@ -13,9 +13,9 @@
   <meta property="og:type" content="website">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="assets/talkin.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="motion.js?v=2"></script>
-  <script defer src="site.js"></script>
+  <link rel="stylesheet" href="style.css?v=3">
+  <script type="module" src="motion.js?v=3"></script>
+  <script defer src="site.js?v=3"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -26,31 +26,73 @@
   </svg>
   <header>
     <a class="brand" href="#top"><img src="assets/talkin.svg" alt="" width="42" height="42">Talkin</a>
-    <nav aria-label="页面导航"><a href="#captions">双语字幕</a><a href="#features">同传功能</a><a href="#install">安装指南</a></nav>
+    <nav aria-label="页面导航"><a href="#features">同传演示</a><a href="#captions">字幕主题</a><a href="#install">安装指南</a></nav>
     <a class="repo" href="https://github.com/jilin1005/Talkin">GitHub <svg><use href="#external"/></svg></a>
   </header>
   <main id="top">
-    <section class="hero" aria-labelledby="product">
-      <canvas id="voices" aria-hidden="true"></canvas>
-      <div class="intro">
-        <div class="eyebrow"><span class="reader" aria-hidden="true"></span>Mac 双向同声传译</div>
-        <h1 id="product">Talkin</h1>
-        <h2>各说母语，也能聊到一起。</h2>
-        <p>听外语，看双语字幕。说中文，让对方听见译文。<br>识别、翻译和发音，都在你的 Mac 上完成。</p>
-        <div class="actions">
-          <a class="button solid" href="https://github.com/jilin1005/Talkin/releases/download/v0.1.6/Talkin-0.1.6-arm64.dmg"><svg><use href="#apple"/></svg>免费下载</a>
-          <a class="button light" href="#captions">预览字幕窗<svg class="down"><use href="#arrow"/></svg></a>
+    <section class="story" aria-label="Talkin 双向同传演示">
+      <div class="stage">
+        <div class="art">
+          <img class="poster" src="assets/duo.webp" alt="戴蓝色耳机的男孩和穿橙色外套的女孩用各自的语言打招呼" fetchpriority="high">
+          <canvas id="voices" aria-hidden="true"></canvas>
+          <button class="actor" aria-label="让左边的人物说英语"></button>
+          <button class="actor" aria-label="让右边的人物说中文"></button>
         </div>
-        <small>v0.1.6 <span>·</span> Apple 芯片 <span>·</span> macOS 26 及以上</small>
-      </div>
-      <div class="sample" aria-label="双语对话示例">
-        <div class="utterance"><div lang="en">What kind of music do you like?</div><div>你喜欢听什么样的音乐？</div></div>
-        <button id="pause" type="button" aria-label="暂停动画" title="暂停动画"><i></i></button>
+        <div class="chapters">
+          <article class="intro visible">
+            <div class="eyebrow"><span class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Mac 双向同声传译</div>
+            <h1>各说母语，<br>也能聊到一起。</h1>
+            <p>对方说外语，你看双语字幕。<br>你说中文，Talkin 把译文读给对方听。</p>
+            <div class="actions">
+              <a class="button solid" href="https://github.com/jilin1005/Talkin/releases/download/v0.1.6/Talkin-0.1.6-arm64.dmg"><svg><use href="#apple"/></svg>免费下载</a>
+              <a class="button light" href="#captions">预览字幕窗<svg><use href="#arrow"/></svg></a>
+            </div>
+            <small>v0.1.6 <span>·</span> Apple 芯片 <span>·</span> macOS 26 及以上</small>
+          </article>
+          <article>
+            <div class="eyebrow">01 &nbsp; / &nbsp; 语音识别</div>
+            <h2>一句话，<br>从声音变成字。</h2>
+            <p>选中通话所在的应用，Talkin 就能听到对方的声音。边说边出字幕，没听清的单词也能看见。</p>
+          </article>
+          <article>
+            <div class="eyebrow">02 &nbsp; / &nbsp; 实时翻译</div>
+            <h2>他说 Hello，<br>你读到你好。</h2>
+            <p>原文和译文放在一起。扫一眼中文跟上对话，再看一眼英文，记住刚听到的表达。</p>
+            <a class="inline-link" href="#captions">试试五种字幕主题 <svg><use href="#arrow"/></svg></a>
+          </article>
+          <article>
+            <div class="eyebrow">03 &nbsp; / &nbsp; 语音播报</div>
+            <h2>用你的话，<br>说他的语言。</h2>
+            <p>说中文，或者打字回复。Talkin 把英文译文读进 BlackHole 虚拟麦克风，通话软件再把声音送给对方。</p>
+            <a class="inline-link" href="#install">如何设置麦克风 <svg><use href="#arrow"/></svg></a>
+          </article>
+          <article>
+            <div class="eyebrow">04 &nbsp; / &nbsp; 双向交流</div>
+            <h2>有来有回，<br>不用挂断。</h2>
+            <p>对方换了语言？在字幕窗里直接切换。开启全局快捷键后，按 <kbd>⌃⌥R</kbd> 就能交换双方语言。</p>
+          </article>
+          <article>
+            <div class="eyebrow">05 &nbsp; / &nbsp; 本机处理</div>
+            <h2>翻译就在<br>这台 Mac 上。</h2>
+            <p>装好语言模型后，识别、翻译和发音都在本机完成。Talkin 不保存录音，只在 Mac 上保存双语文字记录。请先征得对方同意。</p>
+          </article>
+          <article>
+            <div class="eyebrow">06 &nbsp; / &nbsp; Talkin for Mac</div>
+            <h2>下一句，<br>换你开口。</h2>
+            <p>免费开源，住在你的菜单栏里。<br>支持 Apple 芯片和 macOS 26 及以上版本。</p>
+            <div class="actions"><a class="button solid" href="https://github.com/jilin1005/Talkin/releases/download/v0.1.6/Talkin-0.1.6-arm64.dmg"><svg><use href="#apple"/></svg>下载 Talkin</a><a class="button light" href="#install">安装指南<svg><use href="#arrow"/></svg></a></div>
+          </article>
+        </div>
+        <div class="stage-foot">
+          <a class="next" href="#features"><svg class="down"><use href="#arrow"/></svg><span>滚动探索</span></a>
+          <nav class="steps-nav" aria-label="演示章节"></nav>
+          <div class="tools"><span class="hint">靠近人物，让他们开口</span><button id="pause" type="button" aria-label="暂停动画" title="暂停动画"><i></i></button></div>
+        </div>
       </div>
     </section>
     <section class="showcase" id="captions" data-theme="paper">
       <div class="section-text">
-        <p class="kicker">01 / 双语字幕</p>
+        <p class="kicker">字幕主题</p>
         <h2>一边听，一边读。</h2>
         <p>原文和译文放在一起，对方在左，你在右。<br>拖动浮窗，或切到紧凑模式，给视频多留一点位置。</p>
       </div>
@@ -64,28 +106,14 @@
       <button class="screenshot" aria-label="放大查看字幕窗" aria-haspopup="dialog"><img id="preview" src="assets/paper.png" width="1480" height="716" alt="Talkin 宣纸主题：一段关于爵士乐的英中双语对话"></button>
       <dialog id="zoom" aria-label="字幕窗大图"><button aria-label="关闭大图">×</button><img src="assets/paper.png" alt="双语字幕窗大图"></dialog>
     </section>
-    <section class="features wrap" id="features">
-      <div class="feature-head"><p class="kicker">02 / 双向同传</p><h2>轮到你开口了。</h2><p>想练口语就自己说，想用中文回答就让 Talkin 帮你读。</p></div>
-      <div class="feature-body">
-        <div class="call" aria-hidden="true">
-          <div class="sound"><span>我说 · 中文</span><strong>最近我在听爵士乐。</strong><div class="bars"></div></div>
-          <div class="sound"><span>对方听到 · 英语</span><strong lang="en">I’ve been listening<br> to jazz lately.</strong><div class="bars"></div></div>
-        </div>
-        <div class="benefits">
-          <article><h3>把译文送进通话</h3><p>安装 BlackHole 2ch 虚拟麦克风，在会议软件里选它作为输入。你说的话或打出的文字，就能翻译后读给对方。</p></article>
-          <article><h3>换语言，不用挂断 <kbd>⌃⌥R</kbd></h3><p>在菜单栏交换双方语言，或保存两组常用搭配。开启全局快捷键后，在浏览器里也能一键切换。</p></article>
-          <article><h3>声音留在本机</h3><p>Talkin 不保存录音。双语文字记录自动保存在 Mac 上，方便会后回看。使用前请先征得通话参与者同意。</p></article>
-        </div>
-      </div>
-    </section>
     <section id="install"><div class="wrap install-grid">
-      <div><p class="kicker">03 / 安装指南</p><h2>在 Mac 上开始。</h2><p>免费开源 · Apple 芯片 · macOS 26 及以上</p>
+      <div><p class="kicker">安装指南</p><h2>在 Mac 上开始。</h2><p>免费开源 · Apple 芯片 · macOS 26 及以上</p>
         <a class="button solid" href="https://github.com/jilin1005/Talkin/releases/download/v0.1.6/Talkin-0.1.6-arm64.dmg"><svg><use href="#apple"/></svg>下载 Talkin v0.1.6</a>
         <div class="links"><a href="https://github.com/jilin1005/Talkin/releases/latest">版本说明 ↗</a><a href="https://github.com/jilin1005/Talkin/releases/download/v0.1.6/Talkin-0.1.6-arm64.dmg.sha256">SHA-256 ↗</a></div>
       </div>
       <div class="steps">
         <details open><summary>如何安装和授权？</summary><p>打开 DMG，把 Talkin 拖入「应用程序」，然后从那里启动。点击菜单栏的「文」图标，按引导下载语言模型，并按需授权麦克风和「屏幕与系统录音」。</p><p>当前版本使用临时签名，尚未通过 Apple 公证。macOS 可能阻止打开，请勿关闭系统安全检查。<a href="https://github.com/jilin1005/Talkin#安装">查看源码安装方式 ↗</a></p></details>
-        <details><summary>只看字幕，需要安装虚拟麦克风吗？</summary><p>不需要。在菜单栏选择「只听」的应用，关闭「翻译我的话」，通话软件继续使用真实麦克风。只有想把合成语音送给对方时，才需要配置虚拟麦克风。<a href="https://github.com/jilin1005/Talkin#使用-chrome--ometv">查看配置步骤 ↗</a></p></details>
+        <details><summary>只看字幕，需要安装虚拟麦克风吗？</summary><p>不需要。在菜单栏选择「只听」的应用，关闭「翻译我的话」，通话软件继续使用真实麦克风。要让对方听见译文，请在 Talkin 里选真实麦克风，译文送到 BlackHole 2ch；通话软件的麦克风也选 BlackHole 2ch，扬声器选耳机。然后重启同传，重新加入通话。<a href="https://github.com/jilin1005/Talkin#使用-chrome--ometv">查看配置步骤 ↗</a></p></details>
         <details><summary>怎样让 Agent 帮我安装？</summary><p>把下面的提示词交给能操作你这台 Mac 的 Agent。授权和系统确认仍由你自己完成。</p><textarea readonly aria-label="Agent 安装提示词">请帮我在这台 Mac 上安装或更新 Talkin，使用官方仓库 https://github.com/jilin1005/Talkin 的最新稳定版。
 1. 先检查是否为 Apple 芯片、macOS 26 或更新版本，并检查 /Applications 和 ~/Applications 中是否已有 Talkin。版本相同或更高则不重复安装；有多份时先问我保留哪份。
 2. 从 https://github.com/jilin1005/Talkin/releases/latest 下载同一版本的 Talkin-*-arm64.dmg 和对应 .dmg.sha256，不要下载 Source code。比对 SHA-256，校验缺失或不一致就停止。只读挂载 DMG，检查 Talkin.app 的签名完整性、版本及 Bundle ID（com.jilin1005.Talkin）。本地临时签名不代表已通过 Apple 公证。
